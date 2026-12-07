@@ -1,7 +1,7 @@
 pub mod app;
 
 // Re-export everything the user needs
-pub use app::App;
+pub use app::{App, CustomRenderContext, CustomRenderHook};
 pub use zenthra_core::{
     Color, EdgeInsets, Event, Id, Point, Rect, RenderMode, Response, Role, Size, Align, Border, BorderAlignment,
     BoxStyle, Styleable, ImageSource, ObjectFit, BackdropFilter, Filter, style, Placement, PopoverAlign, GradientDirection,

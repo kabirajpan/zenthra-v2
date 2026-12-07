@@ -208,19 +208,27 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         in.shadow_color.a * shadow_alpha,
     );
 
-    // 2. Rect SDF + AA
-    let d        = sdf_rounded_box(in.local_pos, in.half_size, r);
-    let aa_width = fwidth(d);
-    let rect_alpha = 1.0 - smoothstep(-aa_width, aa_width, d);
+    // 2. Rect SDF + AA (crisp full opacity inside unbordered sharp rects -> zero edge checkerboard bleed)
+    let d          = sdf_rounded_box(in.local_pos, in.half_size, r);
+    let aa_width   = max(fwidth(d), 0.0001);
+    let max_radius = max(max(r.x, r.y), max(r.z, r.w));
+    let is_sharp_rect = max_radius <= 0.01 && in.border_width <= 0.01;
+    let rect_alpha = select(
+        1.0 - smoothstep(-aa_width, aa_width, d),
+        1.0 - smoothstep(0.0, aa_width, d),
+        is_sharp_rect
+    );
 
     // Composite texture OVER background
     var tex_color = vec4<f32>(0.0);
     
-    // Only sample if UVs are within the valid 0..1 range
-    // (This allows us to shrink the image inside the box using app.rs logic)
-    let is_inside_image = abs(in.local_pos.x) <= in.half_size.x && abs(in.local_pos.y) <= in.half_size.y;
-    if is_inside_image && in.uv.x >= 0.0 && in.uv.x <= 1.0 && in.uv.y >= 0.0 && in.uv.y <= 1.0 {
-        tex_color = textureSample(t_diffuse, s_diffuse, in.uv);
+    // Only sample if UVs are within the valid 0..1 range, clamped cleanly to uv_rect
+    let is_inside_image = abs(in.local_pos.x) <= in.half_size.x + 0.001 && abs(in.local_pos.y) <= in.half_size.y + 0.001;
+    let uv_min = in.uv_rect.xy;
+    let uv_max = in.uv_rect.xy + in.uv_rect.zw;
+    let clamped_uv = clamp(in.uv, uv_min, uv_max);
+    if is_inside_image && in.uv.x >= -0.001 && in.uv.x <= 1.001 && in.uv.y >= -0.001 && in.uv.y <= 1.001 {
+        tex_color = textureSample(t_diffuse, s_diffuse, clamp(clamped_uv, vec2<f32>(0.0), vec2<f32>(1.0)));
     }
     
     let premul_tex = vec4<f32>(tex_color.rgb * tex_color.a, tex_color.a);
@@ -245,7 +253,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // 4. Filters
     let gray    = dot(final_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     final_color = vec4<f32>(mix(final_color.rgb, vec3<f32>(gray), in.grayscale), final_color.a);
-    final_color = vec4<f32>(final_color.rgb * in.brightness, final_color.a * in.opacity);
+    final_color = vec4<f32>(final_color.rgb * in.brightness * in.opacity, final_color.a * in.opacity);
 
     if final_color.a <= 0.001 { discard; }
 

@@ -361,6 +361,12 @@ fn offset_draw(cmd: &mut DrawCommand, dx: f32, dy: f32) {
             b.clip_rect[0] += dx;
             b.clip_rect[1] += dy;
         }
+        DrawCommand::CustomRender(c) => {
+            c.rect[0] += dx;
+            c.rect[1] += dy;
+            c.clip_rect[0] += dx;
+            c.clip_rect[1] += dy;
+        }
     }
 }
 
@@ -372,6 +378,7 @@ fn draw_origin(cmd: &DrawCommand) -> (f32, f32) {
         DrawCommand::Image(i) => (i.instance.pos[0], i.instance.pos[1]),
         DrawCommand::BackdropBlur(b) => (b.x, b.y),
         DrawCommand::CustomPostProcess(b) => (b.x, b.y),
+        DrawCommand::CustomRender(c) => (c.rect[0], c.rect[1]),
     }
 }
 
@@ -383,6 +390,7 @@ fn set_clip(cmd: &mut DrawCommand, clip: [f32; 4]) {
         DrawCommand::Image(i) => i.instance.clip_rect = intersect_rects(i.instance.clip_rect, clip),
         DrawCommand::BackdropBlur(b) => b.clip_rect = intersect_rects(b.clip_rect, clip),
         DrawCommand::CustomPostProcess(b) => b.clip_rect = intersect_rects(b.clip_rect, clip),
+        DrawCommand::CustomRender(c) => c.clip_rect = intersect_rects(c.clip_rect, clip),
     }
 }
 

@@ -57,6 +57,7 @@ pub struct ContainerBuilder<'u, 'a> {
     pub cursor: Option<crate::text::CursorIcon>,
     pub hover_state: Option<crate::macros::WidgetStateOverrides>,
     pub active_state: Option<crate::macros::WidgetStateOverrides>,
+    pub z_index: Option<f32>,
 }
 
 impl<'u, 'a> Styleable for ContainerBuilder<'u, 'a> {
@@ -114,6 +115,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
             role: None,
             hover_state: None,
             active_state: None,
+            z_index: None,
         }
     }
 
@@ -134,6 +136,17 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
 
     pub fn draggable_window(mut self, drag: bool) -> Self {
         self.draggable_window = drag;
+        self
+    }
+
+    /// Automatically applies mobile safe-area insets (status bar, camera notch, navigation pill)
+    /// to this container's padding.
+    pub fn safe_area_padding(mut self) -> Self {
+        let (top, right, bottom, left) = self.ui.safe_area_insets();
+        self.style.padding.top += top;
+        self.style.padding.right += right;
+        self.style.padding.bottom += bottom;
+        self.style.padding.left += left;
         self
     }
 
@@ -204,13 +217,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
     }
 
     pub fn id(mut self, id: impl std::hash::Hash) -> Self {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        use std::hash::{Hash, Hasher};
-        id.hash(&mut hasher);
-        if let Some(parent) = self.ui.semantic_stack.last() {
-            parent.hash(&mut hasher);
-        }
-        self.id = zenthra_core::Id::from_u64(hasher.finish());
+        self.id = self.ui.id_from(id);
         self.custom_id = true;
         self
     }
@@ -256,6 +263,12 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
 
     pub fn overlay(mut self) -> Self {
         self.is_overlay = true;
+        self
+    }
+
+    /// Sets explicit z-index for this container and all widgets nested within it.
+    pub fn z_index(mut self, z: f32) -> Self {
+        self.z_index = Some(z);
         self
     }
 
@@ -393,6 +406,12 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
             }
         }
 
+        let prev_z = self.ui.current_z_index;
+        if let Some(z) = self.z_index {
+            self.ui.interaction_state.insert(crate::ui::z_key(id), z);
+            self.ui.current_z_index = z;
+        }
+
         // -- Run Children --
         if self.is_overlay {
             let key = crate::ui::overlay_key(id);
@@ -406,6 +425,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         if self.is_overlay {
             self.ui.active_overlay_stack.pop();
         }
+        self.ui.current_z_index = prev_z;
 
         // Restore global offsets
         self.ui.offset_x = prev_global_ox;
@@ -549,14 +569,18 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         let (scroll_x, scroll_y) = if self.scroll_x || self.scroll_y {
             let (mut sx, mut sy) = *self.ui.scroll_state.get(&id).unwrap_or(&(0.0, 0.0));
             
-            if container_hover && !self.ui.resize_active {
+            let can_scroll = !self.ui.resize_active 
+                && self.ui.active_drag.as_ref().map(|d| d.id == id).unwrap_or(true);
+
+            if raw_hover && can_scroll {
                 let mut events = std::mem::take(&mut self.ui.input_events);
                 events.retain(|event| {
                     let mut keep = true;
-                    if let zenthra_platform::event::PlatformEvent::MouseWheel { delta_y, delta_x, .. } = event {
+                    if let zenthra_platform::event::PlatformEvent::MouseWheel { delta_y, delta_x, .. }
+                    | zenthra_platform::event::PlatformEvent::TouchScroll { delta_y, delta_x, .. } = event {
                         let mut consumed = false;
-                        let step_y = if delta_y.abs() <= 1.0 { *delta_y * 38.0 } else { *delta_y };
-                        let step_x = if delta_x.abs() <= 1.0 { *delta_x * 38.0 } else { *delta_x };
+                        let step_y = *delta_y;
+                        let step_x = *delta_x;
                         if self.scroll_y && *delta_y != 0.0 {
                             let can_up = sy > 0.0 && *delta_y > 0.0;
                             let can_down = sy < max_sy && *delta_y < 0.0;
@@ -790,7 +814,9 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                 }
             }
             
-            // Shift IDs RECURSIVELY (Layout shift only, scrolling is handled live)
+            // Shift IDs RECURSIVELY (Layout shift and live scroll delta)
+            let delta_sx = scroll_x - sx;
+            let delta_sy = scroll_y - sy;
             if let Some(&(ids_start, ids_end)) = child_id_ranges.get(i) {
                 for j in ids_start..ids_end {
                     let cid = child_ids_only[j];
@@ -799,8 +825,8 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                         rect.origin.y += dy;
                     }
                     if let Some(rect) = self.ui.next_screen_layout_cache.get_mut(&cid) {
-                        rect.origin.x += dx;
-                        rect.origin.y += dy;
+                        rect.origin.x += dx - delta_sx;
+                        rect.origin.y += dy - delta_sy;
                     }
                 }
             }
@@ -983,7 +1009,8 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
 
         let events = std::mem::take(&mut self.ui.input_events);
         for event in &events {
-            if let zenthra_platform::event::PlatformEvent::MouseWheel { delta_x, delta_y } = event {
+            if let zenthra_platform::event::PlatformEvent::MouseWheel { delta_x, delta_y }
+            | zenthra_platform::event::PlatformEvent::TouchScroll { delta_x, delta_y } = event {
                 if container_hover {
                     self.ui.dispatch_event(id, crate::ui::WidgetEvent::Scroll(*delta_x, *delta_y));
                 }
@@ -1384,6 +1411,12 @@ fn offset_draw(cmd: &mut DrawCommand, dx: f32, dy: f32) {
             b.clip_rect[0] += dx;
             b.clip_rect[1] += dy;
         }
+        DrawCommand::CustomRender(c) => {
+            c.rect[0] += dx;
+            c.rect[1] += dy;
+            c.clip_rect[0] += dx;
+            c.clip_rect[1] += dy;
+        }
     }
 }
 
@@ -1395,6 +1428,7 @@ fn draw_origin(cmd: &DrawCommand) -> (f32, f32) {
         DrawCommand::Image(i) => (i.instance.pos[0], i.instance.pos[1]),
         DrawCommand::BackdropBlur(b) => (b.x, b.y),
         DrawCommand::CustomPostProcess(b) => (b.x, b.y),
+        DrawCommand::CustomRender(c) => (c.rect[0], c.rect[1]),
     }
 }
 
@@ -1406,6 +1440,7 @@ fn set_clip(cmd: &mut DrawCommand, clip: [f32; 4]) {
         DrawCommand::Image(i) => i.instance.clip_rect = intersect_rects(i.instance.clip_rect, clip),
         DrawCommand::BackdropBlur(b) => b.clip_rect = intersect_rects(b.clip_rect, clip),
         DrawCommand::CustomPostProcess(b) => b.clip_rect = intersect_rects(b.clip_rect, clip),
+        DrawCommand::CustomRender(c) => c.clip_rect = intersect_rects(c.clip_rect, clip),
     }
 }
 

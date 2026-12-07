@@ -1061,8 +1061,8 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
             // Drain submenu draw commands and register in window_overlays with elevated z-index
             // so they are rendered strictly ON TOP of all parent menu items
             let sub_cmds = self.ui.draws.drain(start_draws..).collect::<Vec<_>>();
-            let z_key = Id::from_u64((sub_popup_id.raw() << 8) | 4);
-            self.ui.interaction_state.insert(z_key, 1000.0 + (sub_depth as f32 * 100.0));
+            let z_key = crate::ui::z_key(sub_popup_id);
+            self.ui.interaction_state.insert(z_key, 90.0 + (sub_depth as f32 * 2.0));
             self.ui.window_overlays.push((sub_popup_id, sub_cmds));
 
             // Restore parent menu dimensions in interaction state

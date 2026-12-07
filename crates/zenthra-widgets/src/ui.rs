@@ -5,7 +5,7 @@ use crate::lazy_container::LazyContainerBuilder;
 use crate::text::{CursorIcon, TextBuilder};
 use zenthra_core::{Color, Id, SemanticNode, Rect};
 use zenthra_render::RectInstance;
-use zenthra_platform::event::PlatformEvent;
+use zenthra_platform::event::{PlatformEvent, KeyCode};
 
 pub struct TextDraw {
     pub text: String,
@@ -72,6 +72,13 @@ pub struct CustomPostProcessDraw {
     pub params: [f32; 8],
 }
 
+pub struct CustomRenderDraw {
+    pub renderer_id: &'static str,
+    pub rect: [f32; 4],
+    pub clip_rect: [f32; 4],
+    pub payload: std::sync::Arc<dyn std::any::Any + Send + Sync>,
+}
+
 pub enum DrawCommand {
     Rect(RectDraw),
     Text(TextDraw),
@@ -81,6 +88,8 @@ pub enum DrawCommand {
     BackdropBlur(BackdropBlurDraw),
     /// Custom post-process shader effect
     CustomPostProcess(CustomPostProcessDraw),
+    /// Direct custom wgpu render pass hook (e.g. interactive 3D viewport)
+    CustomRender(CustomRenderDraw),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -154,6 +163,9 @@ pub struct Ui<'a> {
     pub modal_active: bool,
     pub modal_window_id: Option<Id>,
     pub resize_active: bool,
+    pub back_pressed: bool,
+    pub safe_area_insets: (f32, f32, f32, f32),
+    pub current_z_index: f32,
 }
 
 pub fn copy_to_system_clipboard(_text: &str) {
@@ -190,6 +202,24 @@ pub fn copy_to_system_clipboard(_text: &str) {
     }
 }
 
+/// Generates a unique interaction_state key for a widget's z-index.
+#[inline]
+pub fn z_key(id: Id) -> Id {
+    Id::from_u64(((id.raw() & 0x00FF_FFFF_FFFF_FFFF) << 8) | 4)
+}
+
+/// Generates a unique interaction_state key for a modal widget id.
+#[inline]
+pub fn modal_key(id: Id) -> Id {
+    Id::from_u64(((id.raw() & 0x00FF_FFFF_FFFF_FFFF) << 8) | 5)
+}
+
+/// Generates a unique interaction_state key for a window's opened state.
+#[inline]
+pub fn opened_key(id: Id) -> Id {
+    Id::from_u64(((id.raw() & 0x00FF_FFFF_FFFF_FFFF) << 8) | 7)
+}
+
 /// Generates a unique interaction_state key for an overlay widget id.
 #[inline]
 pub fn overlay_key(id: Id) -> Id {
@@ -224,6 +254,25 @@ impl<'a> Ui<'a> {
     ) -> Self {
         let mouse_x = mouse_pos.0;
         let mouse_y = mouse_pos.1;
+
+        let back_pressed = events.iter().any(|e| match e {
+            PlatformEvent::KeyDown { key } => matches!(key, KeyCode::Escape | KeyCode::BrowserBack),
+            _ => false,
+        });
+
+        let safe_area_insets = events.iter().find_map(|e| match e {
+            PlatformEvent::InsetsChanged { top, right, bottom, left } => Some((*top, *right, *bottom, *left)),
+            _ => None,
+        }).unwrap_or_else(|| {
+            #[cfg(target_os = "android")]
+            {
+                (48.0, 0.0, 28.0, 0.0)
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                (0.0, 0.0, 0.0, 0.0)
+            }
+        });
 
         Self {
             width: width as f32,
@@ -289,7 +338,15 @@ impl<'a> Ui<'a> {
             modal_active: false,
             modal_window_id: None,
             resize_active: false,
+            back_pressed,
+            safe_area_insets,
+            current_z_index: 0.0,
         }
+    }
+
+    pub fn with_active_overlays(mut self, overlays: Vec<Id>) -> Self {
+        self.active_overlays = overlays;
+        self
     }
 
     pub fn request_redraw_at(&mut self, instant: std::time::Instant) {
@@ -382,6 +439,18 @@ impl<'a> Ui<'a> {
         Id::from_u64(hasher.finish())
     }
 
+    pub fn z_key(&self, id: Id) -> Id {
+        z_key(id)
+    }
+
+    pub fn modal_key(&self, id: Id) -> Id {
+        modal_key(id)
+    }
+
+    pub fn opened_key(&self, id: Id) -> Id {
+        opened_key(id)
+    }
+
     pub fn overlay_key(&self, id: Id) -> Id {
         overlay_key(id)
     }
@@ -394,6 +463,9 @@ impl<'a> Ui<'a> {
         self.next_screen_layout_cache.insert(id, screen_rect);
         if let Some(win_id) = self.current_window_id {
             self.next_widget_window_map.insert(id, win_id);
+        }
+        if self.current_z_index > 0.0 {
+            self.interaction_state.insert(z_key(id), self.current_z_index);
         }
         self.id_log.push(id);
     }
@@ -484,7 +556,11 @@ impl<'a> Ui<'a> {
     }
 
     /// Checks if any modal dialog or window is currently active.
+    /// Checks if any modal dialog or window is currently active.
     pub fn has_active_modal(&self) -> bool {
+        if self.modal_active {
+            return true;
+        }
         for (&key, &val) in self.interaction_state.iter() {
             if (key.raw() & 0xFF) == 5 && val > 0.5 {
                 return true;
@@ -500,45 +576,47 @@ impl<'a> Ui<'a> {
             .or(self.current_window_id)
             .unwrap_or(id);
         let our_z = self.interaction_state
-            .get(&Id::from_u64((our_win_id.raw() << 8) | 4))
+            .get(&z_key(id))
+            .or_else(|| self.interaction_state.get(&z_key(our_win_id)))
             .copied()
-            .unwrap_or(0.0);
+            .unwrap_or(self.current_z_index);
 
-        // 1. Check active modal blocking: if ANY modal is active, any widget not belonging
+        // ═══════════════════════════════════════════════════════════════════════
+        // 1. MODAL BLOCKING: If ANY modal is active, any widget not belonging
         // to that modal is 100% occluded (non-interactive).
-        // Overlays and widgets inside an active overlay are on top of modals and are not blocked.
-        let is_in_active_overlay = !self.active_overlay_stack.is_empty() || self.active_overlays.contains(&id);
-        if !is_in_active_overlay {
-            if self.modal_active {
-                if let Some(modal_id) = self.modal_window_id {
-                    if our_win_id != modal_id {
-                        return true;
-                    }
-                } else {
-                    return true;
-                }
-            }
-            for (&key, &val) in self.interaction_state.iter() {
-                if (key.raw() & 0xFF) == 5 && val > 0.5 {
-                    let modal_win_id = Id::from_u64(key.raw() >> 8);
-                    if our_win_id != modal_win_id {
-                        return true;
-                    }
-                }
+        // ═══════════════════════════════════════════════════════════════════════
+        if self.modal_active || self.has_active_modal() {
+            let is_our_modal = if let Some(modal_id) = self.modal_window_id {
+                id == modal_id
+                    || our_win_id == modal_id
+                    || self.active_overlay_stack.contains(&modal_id)
+                    || self.current_window_id == Some(modal_id)
+                    || self.widget_window_map.get(&id).map(|&w| w == modal_id).unwrap_or(false)
+                    || self.next_widget_window_map.get(&id).map(|&w| w == modal_id).unwrap_or(false)
+            } else {
+                self.interaction_state.get(&modal_key(our_win_id)).map(|&v| v > 0.5).unwrap_or(false)
+                    || self.interaction_state.get(&modal_key(id)).map(|&v| v > 0.5).unwrap_or(false)
+            };
+
+            if !is_our_modal {
+                return true;
             }
         }
 
-        // 2. Check active overlays & floating windows occlusion:
-        // If mouse (x, y) is inside any active overlay or floating window rect,
-        // and current widget is NOT inside that overlay/window, it is occluded!
-        let effective_our_overlay = self.active_overlay_stack.last().copied()
-            .or_else(|| if self.active_overlays.contains(&id) { Some(id) } else { None });
+        // ═══════════════════════════════════════════════════════════════════════
+        // 2. HIT-TEST AGAINST OVERLAYS & FLOATING WINDOWS (Z-INDEX OCCLUSION)
+        // ═══════════════════════════════════════════════════════════════════════
+        let is_our_overlay = !self.active_overlay_stack.is_empty()
+            || self.active_overlays.contains(&id)
+            || self.active_overlays.contains(&our_win_id)
+            || self.interaction_state.get(&overlay_key(our_win_id)).map(|&v| v > 0.5).unwrap_or(false)
+            || self.interaction_state.get(&overlay_key(id)).map(|&v| v > 0.5).unwrap_or(false)
+            || our_z >= 10.0;
 
-        let check_overlay_rect = |other_id: Id, other_rect: &Rect| -> bool {
+        let check_occlusion = |other_id: Id, other_rect: &Rect| -> bool {
             if other_id == id || other_id == our_win_id {
                 return false;
             }
-            // If current widget is inside other_id's active overlay stack, it is NOT occluded by it
             if self.active_overlay_stack.contains(&other_id) {
                 return false;
             }
@@ -547,97 +625,152 @@ impl<'a> Ui<'a> {
                 .or_else(|| self.next_widget_window_map.get(&other_id))
                 .copied()
                 .unwrap_or(other_id);
-            let overlay_k = overlay_key(other_id);
-            let win_overlay_k = overlay_key(other_win_id);
-            let is_overlay = self.active_overlays.contains(&other_id)
-                || self.active_overlays.contains(&other_win_id)
-                || self.interaction_state.get(&overlay_k).map(|&v| v > 0.5).unwrap_or(false)
-                || self.interaction_state.get(&win_overlay_k).map(|&v| v > 0.5).unwrap_or(false);
 
-            if is_overlay {
-                // If current widget belongs to an active overlay, check relative stack order:
-                // An overlay is only occluded by overlays that appear AFTER it in active_overlays
-                if let Some(our_overlay_id) = effective_our_overlay {
-                    if our_overlay_id == other_id || our_overlay_id == other_win_id {
-                        return false;
-                    }
-                    let our_pos = self.active_overlays.iter().rposition(|&oid| oid == our_overlay_id);
-                    let other_pos = self.active_overlays.iter().rposition(|&oid| oid == other_id || oid == other_win_id);
-                    if let (Some(our_idx), Some(other_idx)) = (our_pos, other_pos) {
-                        if our_idx >= other_idx {
-                            return false;
-                        }
-                    } else if other_pos.is_none() {
-                        // Current widget is inside an active overlay being drawn.
-                        // Stale overlay rects from previous frames that are not active in this frame cannot occlude it.
-                        return false;
-                    }
-                }
-
-                if x >= other_rect.origin.x && x <= other_rect.origin.x + other_rect.size.width &&
-                   y >= other_rect.origin.y && y <= other_rect.origin.y + other_rect.size.height {
-                    return true;
-                }
-            } else if other_win_id == our_win_id {
+            if other_win_id == our_win_id {
                 return false;
             }
+
+            // Hit test: does other_rect contain (x, y)?
+            let hit = x >= other_rect.origin.x && x <= other_rect.origin.x + other_rect.size.width
+                && y >= other_rect.origin.y && y <= other_rect.origin.y + other_rect.size.height;
+            if !hit {
+                return false;
+            }
+
+            let other_z = self.interaction_state
+                .get(&z_key(other_id))
+                .or_else(|| self.interaction_state.get(&z_key(other_win_id)))
+                .copied()
+                .unwrap_or_else(|| {
+                    if self.active_overlays.contains(&other_id) || self.active_overlays.contains(&other_win_id) {
+                        10.0
+                    } else {
+                        0.0
+                    }
+                });
+
+            let is_other_overlay = self.active_overlays.contains(&other_id)
+                || self.active_overlays.contains(&other_win_id)
+                || self.interaction_state.get(&overlay_key(other_id)).map(|&v| v > 0.5).unwrap_or(false)
+                || self.interaction_state.get(&overlay_key(other_win_id)).map(|&v| v > 0.5).unwrap_or(false)
+                || other_z >= 10.0;
+
+            // Rule 1: Strictly higher z-index always occludes
+            if other_z > our_z {
+                return true;
+            }
+
+            // Rule 2: Floating window / overlay always occludes non-overlay base UI underneath it
+            if is_other_overlay && !is_our_overlay {
+                return true;
+            }
+
+            // Rule 3: Equal z-index between overlays: check declaration/rendering order
+            if is_other_overlay && is_our_overlay && (other_z - our_z).abs() < 0.001 {
+                let our_overlay_id = self.active_overlay_stack.last().copied()
+                    .or_else(|| if self.active_overlays.contains(&id) { Some(id) } else { Some(our_win_id) })
+                    .unwrap_or(our_win_id);
+
+                let our_pos = self.active_overlays.iter().rposition(|&oid| oid == our_overlay_id);
+                let other_pos = self.active_overlays.iter().rposition(|&oid| oid == other_id || oid == other_win_id);
+
+                if let (Some(our_idx), Some(other_idx)) = (our_pos, other_pos) {
+                    if other_idx > our_idx {
+                        return true;
+                    }
+                }
+            }
+
             false
         };
 
-        for (&other_id, other_rect) in self.screen_layout_cache {
-            if check_overlay_rect(other_id, other_rect) {
-                return true;
-            }
-        }
+        // Check against current frame's layouts
         for (&other_id, other_rect) in self.next_screen_layout_cache.iter() {
-            if check_overlay_rect(other_id, other_rect) {
+            if check_occlusion(other_id, other_rect) {
                 return true;
             }
         }
 
-        // 3. Check z-order occlusion (only applies if current widget is not in an overlay)
-        if !is_in_active_overlay && effective_our_overlay.is_none() {
-            let check_z_rect = |other_id: Id, other_rect: &Rect| -> bool {
-                if other_id == id || other_id == our_win_id {
-                    return false;
-                }
-                let other_win_id = self.widget_window_map.get(&other_id)
-                    .or_else(|| self.next_widget_window_map.get(&other_id))
-                    .copied()
-                    .unwrap_or(other_id);
-                if other_win_id == our_win_id {
-                    return false;
-                }
-                let other_z_key = Id::from_u64(((other_win_id.raw() & 0x00FF_FFFF_FFFF_FFFF) << 8) | 4);
-                if let Some(&other_z) = self.interaction_state.get(&other_z_key) {
-                    if other_z > our_z {
-                        if x >= other_rect.origin.x && x <= other_rect.origin.x + other_rect.size.width &&
-                           y >= other_rect.origin.y && y <= other_rect.origin.y + other_rect.size.height {
-                            return true;
-                        }
-                    }
-                }
-                false
-            };
-
-            for (&other_id, other_rect) in self.screen_layout_cache {
-                if check_z_rect(other_id, other_rect) {
-                    return true;
-                }
+        // Check against previous frame's layouts (for widgets not yet rendered this frame)
+        for (&other_id, other_rect) in self.screen_layout_cache.iter() {
+            if self.next_screen_layout_cache.contains_key(&other_id) {
+                continue;
             }
-            for (&other_id, other_rect) in self.next_screen_layout_cache.iter() {
-                if check_z_rect(other_id, other_rect) {
-                    return true;
-                }
+            if check_occlusion(other_id, other_rect) {
+                return true;
             }
         }
 
         false
     }
 
+    /// Returns true if the given screen coordinate (x, y) is occluded by any active overlay or floating window.
+    pub fn is_point_occluded(&self, x: f32, y: f32) -> bool {
+        if self.modal_active || self.has_active_modal() {
+            return true;
+        }
+        for (&oid, rect) in self.screen_layout_cache.iter().chain(self.next_screen_layout_cache.iter()) {
+            let win_id = self.widget_window_map.get(&oid).or_else(|| self.next_widget_window_map.get(&oid)).copied().unwrap_or(oid);
+            let z = self.interaction_state.get(&z_key(oid))
+                .or_else(|| self.interaction_state.get(&z_key(win_id)))
+                .copied()
+                .unwrap_or(0.0);
+            let is_ov = self.active_overlays.contains(&oid)
+                || self.active_overlays.contains(&win_id)
+                || self.interaction_state.get(&overlay_key(oid)).map(|&v| v > 0.5).unwrap_or(false)
+                || self.interaction_state.get(&overlay_key(win_id)).map(|&v| v > 0.5).unwrap_or(false)
+                || z >= 10.0;
+            if is_ov && x >= rect.origin.x && x <= rect.origin.x + rect.size.width
+                && y >= rect.origin.y && y <= rect.origin.y + rect.size.height {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Returns true if the pointer (mouse_x, mouse_y) is occluded by any active overlay or floating window.
+    pub fn is_pointer_occluded(&self) -> bool {
+        self.is_point_occluded(self.mouse_x, self.mouse_y)
+    }
+
     /// Returns true if this widget is allowed to receive pointer interactions.
     /// Returns false if another widget currently has exclusive pointer capture.
     pub fn can_interact(&self, id: Id) -> bool {
+        // Modal check: if modal is active, widgets outside modal cannot interact
+        if self.modal_active || self.has_active_modal() {
+            let our_win_id = self.widget_window_map.get(&id)
+                .or_else(|| self.next_widget_window_map.get(&id))
+                .copied()
+                .or(self.current_window_id)
+                .unwrap_or(id);
+            let is_our_modal = if let Some(modal_id) = self.modal_window_id {
+                id == modal_id
+                    || our_win_id == modal_id
+                    || self.active_overlay_stack.contains(&modal_id)
+                    || self.current_window_id == Some(modal_id)
+                    || self.widget_window_map.get(&id).map(|&w| w == modal_id).unwrap_or(false)
+                    || self.next_widget_window_map.get(&id).map(|&w| w == modal_id).unwrap_or(false)
+            } else {
+                self.interaction_state.get(&modal_key(our_win_id)).map(|&v| v > 0.5).unwrap_or(false)
+                    || self.interaction_state.get(&modal_key(id)).map(|&v| v > 0.5).unwrap_or(false)
+            };
+            if !is_our_modal {
+                return false;
+            }
+        }
+
+        // Pointer occlusion check: if pointer is over an overlay, widgets not in overlay cannot interact
+        let is_in_overlay = !self.active_overlay_stack.is_empty() || self.active_overlays.contains(&id);
+        if !is_in_overlay && self.is_pointer_occluded() {
+            return false;
+        }
+
+        if let Some(drag) = &self.active_drag {
+            if drag.id != id {
+                return false;
+            }
+        }
+
         if self.active_widget_id.is_none() || self.active_widget_id == Some(id) {
             return true;
         }
@@ -645,7 +778,6 @@ impl<'a> Ui<'a> {
         // Overlay Priority: If current widget is inside an active overlay, but
         // active_widget_id was captured by an underlying non-overlay background element,
         // the active overlay takes precedence.
-        let is_in_overlay = !self.active_overlay_stack.is_empty() || self.active_overlays.contains(&id);
         if is_in_overlay {
             if let Some(active_id) = self.active_widget_id {
                 let active_k = overlay_key(active_id);
@@ -669,6 +801,16 @@ impl<'a> Ui<'a> {
     /// Claims pointer capture for the given widget if no other widget has it.
     /// Returns true if capture was granted or already held by this widget.
     pub fn claim_active(&mut self, id: Id) -> bool {
+        if let Some(active) = self.active_widget_id {
+            if active != id {
+                return false;
+            }
+        }
+        if let Some(drag) = &self.active_drag {
+            if drag.id != id {
+                return false;
+            }
+        }
         if self.can_interact(id) {
             self.active_widget_id = Some(id);
             true
@@ -684,6 +826,16 @@ impl<'a> Ui<'a> {
 
     pub fn is_hovered(&self, id: Id, fallback_x: f32, fallback_y: f32, fallback_w: f32, fallback_h: f32) -> bool {
         // Pointer capture check: if another widget holds capture, this widget is NOT hovered.
+        if let Some(active) = self.active_widget_id {
+            if active != id {
+                return false;
+            }
+        }
+        if let Some(drag) = &self.active_drag {
+            if drag.id != id {
+                return false;
+            }
+        }
         if !self.can_interact(id) {
             return false;
         }
@@ -701,6 +853,67 @@ impl<'a> Ui<'a> {
         is_in && mouse_in_viewport && !self.is_occluded(id, self.mouse_x, self.mouse_y)
     }
 
+    /// Hit-tests a widget with a minimum interactive touch target (e.g., 44dp or 48dp on mobile).
+    /// If the widget's visual bounds are smaller than `min_size`, the hit box expands outward
+    /// symmetrically so small checkboxes, toggles, and icon buttons are easy to tap with fingers.
+    pub fn is_hovered_min(&self, id: Id, fallback_x: f32, fallback_y: f32, fallback_w: f32, fallback_h: f32, min_size: f32) -> bool {
+        if let Some(active) = self.active_widget_id {
+            if active != id {
+                return false;
+            }
+        }
+        if let Some(drag) = &self.active_drag {
+            if drag.id != id {
+                return false;
+            }
+        }
+        if !self.can_interact(id) {
+            return false;
+        }
+
+        let is_in = if let Some(screen_rect) = self.screen_layout_cache.get(&id) {
+            self.mouse_in_rect_min(screen_rect.origin.x, screen_rect.origin.y, screen_rect.size.width, screen_rect.size.height, min_size)
+        } else if let Some((rect, _)) = self.get_recorded_layout(id) {
+            self.mouse_in_rect_min(rect.origin.x + self.offset_x, rect.origin.y + self.offset_y, rect.size.width, rect.size.height, min_size)
+        } else if fallback_w > 0.0 && fallback_h > 0.0 {
+            self.mouse_in_rect_min(fallback_x, fallback_y, fallback_w, fallback_h, min_size)
+        } else {
+            false
+        };
+        let mouse_in_viewport = self.current_viewport.contains(zenthra_core::Point::new(self.mouse_x, self.mouse_y));
+        is_in && mouse_in_viewport && !self.is_occluded(id, self.mouse_x, self.mouse_y)
+    }
+
+    /// Returns true if the pointer is within a rect expanded to at least `min_size` along each axis.
+    pub fn mouse_in_rect_min(&self, x: f32, y: f32, w: f32, h: f32, min_size: f32) -> bool {
+        let pad_x = if w < min_size { (min_size - w) * 0.5 } else { 0.0 };
+        let pad_y = if h < min_size { (min_size - h) * 0.5 } else { 0.0 };
+        let mx = self.mouse_x;
+        let my = self.mouse_y;
+        mx >= (x - pad_x) && mx <= (x + w + pad_x) &&
+        my >= (y - pad_y) && my <= (y + h + pad_y)
+    }
+
+    /// Returns true if Android back gesture / back button (or Escape key) was pressed this frame.
+    pub fn back_pressed(&self) -> bool {
+        self.back_pressed
+    }
+
+    /// Consumes the back press event, returning true if it was active.
+    pub fn consume_back(&mut self) -> bool {
+        if self.back_pressed {
+            self.back_pressed = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Returns the safe area insets: (top, right, bottom, left) in logical units.
+    pub fn safe_area_insets(&self) -> (f32, f32, f32, f32) {
+        self.safe_area_insets
+    }
+
     pub fn overlay<F>(&mut self, f: F)
     where
         F: FnOnce(&mut Ui),
@@ -715,9 +928,14 @@ impl<'a> Ui<'a> {
         self.skip_clip_stack.push(true);
         let prev_viewport = self.current_viewport;
         self.current_viewport = Rect::new(-100000.0, -100000.0, 2000000.0, 2000000.0);
+        let prev_z = self.current_z_index;
+        if self.current_z_index < 30.0 {
+            self.current_z_index = 30.0;
+        }
 
         f(self);
 
+        self.current_z_index = prev_z;
         self.current_viewport = prev_viewport;
         self.skip_clip_stack.pop();
 
@@ -755,6 +973,25 @@ impl<'a> Ui<'a> {
         self.window_actions.push(zenthra_platform::app::WindowAction::Drag);
     }
 
+    /// Returns the current cursor position in absolute screen coordinates,
+    /// accounting for all parent container offsets and scrolling.
+    #[inline]
+    pub fn screen_cursor(&self) -> (f32, f32) {
+        (self.cursor_x + self.offset_x, self.cursor_y + self.offset_y)
+    }
+
+    /// Returns the current cursor X position in absolute screen coordinates.
+    #[inline]
+    pub fn screen_cursor_x(&self) -> f32 {
+        self.cursor_x + self.offset_x
+    }
+
+    /// Returns the current cursor Y position in absolute screen coordinates.
+    #[inline]
+    pub fn screen_cursor_y(&self) -> f32 {
+        self.cursor_y + self.offset_y
+    }
+
     pub fn set_blur(&mut self, blur: bool) {
         self.window_actions.push(zenthra_platform::app::WindowAction::SetBlur(blur));
     }
@@ -773,6 +1010,16 @@ impl<'a> Ui<'a> {
 
     pub fn set_cursor_hittest(&mut self, hittest: bool) {
         self.window_actions.push(zenthra_platform::app::WindowAction::SetCursorHitTest(hittest));
+    }
+
+    /// Requests the platform to display the on-screen soft keyboard (IME).
+    pub fn show_soft_keyboard(&mut self) {
+        self.window_actions.push(zenthra_platform::app::WindowAction::SetImeAllowed(true));
+    }
+
+    /// Requests the platform to dismiss the on-screen soft keyboard (IME).
+    pub fn hide_soft_keyboard(&mut self) {
+        self.window_actions.push(zenthra_platform::app::WindowAction::SetImeAllowed(false));
     }
 
     pub fn get_max_bounds(&self) -> (f32, f32) {

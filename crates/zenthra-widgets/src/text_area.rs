@@ -10,6 +10,9 @@ const CTRL_STATE_KEY: Id = Id::from_u64(0xFEED_C001);
 const SHIFT_STATE_KEY: Id = Id::from_u64(0xFEED_581F);
 const ALT_STATE_KEY: Id = Id::from_u64(0xFEED_A170);
 
+#[cfg(target_os = "android")]
+static ANDROID_CLIPBOARD: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
 fn get_clipboard_text() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
@@ -36,6 +39,17 @@ fn get_clipboard_text() -> Option<String> {
                             return Some(s);
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        if let Ok(guard) = ANDROID_CLIPBOARD.read() {
+            if let Some(ref text) = *guard {
+                if !text.is_empty() {
+                    return Some(text.clone());
                 }
             }
         }
@@ -83,6 +97,13 @@ fn set_clipboard_text(_text: &str) {
                 }
                 let _ = child.wait();
             }
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        if let Ok(mut guard) = ANDROID_CLIPBOARD.write() {
+            *guard = Some(_text.to_string());
         }
     }
 
@@ -680,6 +701,7 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
         if self.buffer.is_empty() {
             if self.ui.clicked && is_hovered {
                 self.ui.focused_id = Some(self.id);
+                self.ui.show_soft_keyboard();
                 is_focused = true;
                 cursor_index = 0;
                 selection_anchor = None;
@@ -698,6 +720,7 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
 
             if self.ui.clicked && is_hovered {
                 self.ui.focused_id = Some(self.id);
+                self.ui.show_soft_keyboard();
                 is_focused = true;
                 self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Click);
                 let hit_pos = hit_test_cursor(
@@ -768,6 +791,12 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                     }
                 }
             }
+        }
+
+        if self.ui.clicked && !is_hovered && is_focused {
+            self.ui.focused_id = None;
+            self.ui.hide_soft_keyboard();
+            is_focused = false;
         }
 
         let mut is_ctrl_down = self.ui.interaction_state.get(&CTRL_STATE_KEY).copied().unwrap_or(0.0) > 0.5;
@@ -1029,6 +1058,10 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                                 if has_selection {
                                     selection_anchor = None;
                                     self.ui.needs_redraw = true;
+                                } else {
+                                    self.ui.focused_id = None;
+                                    self.ui.hide_soft_keyboard();
+                                    self.ui.consume_back();
                                 }
                             }
                             winit::keyboard::KeyCode::ArrowUp => {
@@ -1223,8 +1256,7 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                         }
                     }
                     PlatformEvent::MouseWheel { delta_x, delta_y } if effective_scrollable && is_hovered => {
-                        let total_delta = if delta_y.abs() > 0.001 { *delta_y } else { *delta_x };
-                        let step = if total_delta.abs() <= 5.0 { total_delta * 38.0 } else { total_delta };
+                        let step = if delta_y.abs() > 0.001 { *delta_y } else { *delta_x };
                         let usable_h = h_box - self.style.padding.vertical();
                         let max_scroll = (h_content - usable_h).max(0.0);
                         scroll_y = (scroll_y - step).clamp(0.0, max_scroll);

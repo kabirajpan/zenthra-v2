@@ -31,6 +31,7 @@ pub struct FloatingWindowBuilder<'u, 'a, 'b> {
     modal: bool,
     light_dismiss: bool,
     backdrop_filter: Option<zenthra_core::BackdropFilter>,
+    custom_z_index: Option<f32>,
 }
 
 impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
@@ -61,11 +62,17 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
             modal: false,
             light_dismiss: false,
             backdrop_filter: None,
+            custom_z_index: None,
         }
     }
 
     pub fn modal(mut self, modal: bool) -> Self {
         self.modal = modal;
+        self
+    }
+
+    pub fn z_index(mut self, z: f32) -> Self {
+        self.custom_z_index = Some(z);
         self
     }
 
@@ -144,26 +151,32 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
     where F: FnOnce(&mut Ui)
     {
         let id = self.id;
-        let z_key = Id::from_u64((id.raw() << 8) | 4);
-        let modal_key = Id::from_u64((id.raw() << 8) | 5);
+        let z_key = crate::ui::z_key(id);
+        let modal_key = crate::ui::modal_key(id);
         let overlay_key = crate::ui::overlay_key(id);
-        let opened_key = Id::from_u64((id.raw() << 8) | 6);
+        let opened_key = crate::ui::opened_key(id);
 
         if !*self.is_open {
             self.ui.interaction_state.remove(&z_key);
             self.ui.interaction_state.remove(&modal_key);
             self.ui.interaction_state.remove(&overlay_key);
             self.ui.interaction_state.remove(&opened_key);
+            if self.ui.modal_window_id == Some(id) {
+                self.ui.modal_active = false;
+                self.ui.modal_window_id = None;
+            }
             return Response { clicked: false, hovered: false, pressed: false, submitted: false, changed: false };
         }
 
         let drag_id = Id::from_u64((id.raw() << 8) | 1);
 
-        // If the window was just opened, promote it to the top z-index
-        if !self.ui.interaction_state.contains_key(&z_key) {
+        // If custom z-index was provided, assign it; otherwise promote newly opened window to top z (default range: 20..39)
+        if let Some(custom_z) = self.custom_z_index {
+            self.ui.interaction_state.insert(z_key, custom_z);
+        } else if !self.ui.interaction_state.contains_key(&z_key) {
             let max_z_key = Id::from_u64(999999999);
-            let max_z = self.ui.interaction_state.get(&max_z_key).copied().unwrap_or(0.0);
-            let new_z = max_z + 1.0;
+            let max_z = self.ui.interaction_state.get(&max_z_key).copied().unwrap_or(20.0).max(20.0);
+            let new_z = (max_z + 1.0).min(39.0);
             self.ui.interaction_state.insert(max_z_key, new_z);
             self.ui.interaction_state.insert(z_key, new_z);
             self.ui.needs_redraw = true;
@@ -173,6 +186,10 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
         self.ui.interaction_state.insert(modal_key, if self.modal { 1.0 } else { 0.0 });
         self.ui.interaction_state.insert(overlay_key, 1.0);
         self.ui.active_overlays.push(id);
+        if self.modal {
+            self.ui.modal_active = true;
+            self.ui.modal_window_id = Some(id);
+        }
 
         let mut is_dragging = self.ui.interaction_state.get(&drag_id).map(|&v| v > 0.5).unwrap_or(false);
 
@@ -197,18 +214,21 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
             self.ui.interaction_state.remove(&modal_key);
             self.ui.interaction_state.remove(&overlay_key);
             self.ui.interaction_state.remove(&opened_key);
+            if self.ui.modal_window_id == Some(id) {
+                self.ui.modal_active = false;
+                self.ui.modal_window_id = None;
+            }
             self.ui.needs_redraw = true;
             return Response { clicked: true, hovered: false, pressed: false, submitted: false, changed: false };
         }
 
-        // Active focus z-order promotion logic & click consumption
+        // Active focus z-order promotion logic
         if self.ui.clicked && is_hovered {
             let max_z_key = Id::from_u64(999999999);
-            let max_z = self.ui.interaction_state.get(&max_z_key).copied().unwrap_or(0.0);
-            let new_z = max_z + 1.0;
+            let max_z = self.ui.interaction_state.get(&max_z_key).copied().unwrap_or(20.0).max(20.0);
+            let new_z = (max_z + 1.0).min(39.0);
             self.ui.interaction_state.insert(max_z_key, new_z);
             self.ui.interaction_state.insert(z_key, new_z);
-            self.ui.consume_click();
             self.ui.needs_redraw = true;
         }
 
@@ -238,6 +258,7 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
         // Set current window ID context
         let prev_win_id = ui.current_window_id;
         ui.current_window_id = Some(id);
+        ui.active_overlay_stack.push(id);
 
         ui.overlay(|ui| {
             // Draw modal backdrop if modal
@@ -259,8 +280,11 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
                 }));
             }
 
+            let win_z = ui.interaction_state.get(&z_key).copied().unwrap_or(20.0);
             let mut container = ui.container()
                 .raw_id(id)
+                .overlay()
+                .z_index(win_z)
                 .pos(win_x, win_y)
                 .width(width)
                 .height(height)
@@ -353,6 +377,7 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
         });
 
         // Restore window context
+        ui.active_overlay_stack.pop();
         ui.current_window_id = prev_win_id;
 
         // Drain window's draw commands from ui.overlays and save in window_overlays
@@ -386,11 +411,16 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
                         DrawCommand::CustomPostProcess(cp) => {
                             let _ = writeln!(file, "  [{}] CustomPostProcess: pos=[{},{}], size=[{},{}], shader_id={}, blur_radius={}", i, cp.x, cp.y, cp.width, cp.height, cp.shader_id, cp.blur_radius);
                         }
+                        DrawCommand::CustomRender(cr) => {
+                            let _ = writeln!(file, "  [{}] CustomRender: id={}, rect={:?}, clip={:?}", i, cr.renderer_id, cr.rect, cr.clip_rect);
+                        }
                     }
                 }
             }
         }
         ui.window_overlays.push((id, window_cmds));
+        ui.current_window_id = prev_win_id;
+        ui.active_overlay_stack.pop();
 
         Response {
             clicked: false,

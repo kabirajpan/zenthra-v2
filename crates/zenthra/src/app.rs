@@ -4,11 +4,29 @@ use zenthra_text::prelude::*;
 use zenthra_widgets::ui::DrawCommand;
 use zenthra_widgets::Ui;
 
+pub struct CustomRenderContext<'a> {
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    pub encoder: &'a mut wgpu::CommandEncoder,
+    pub target_view: &'a wgpu::TextureView,
+    pub target_format: wgpu::TextureFormat,
+    pub target_width: u32,
+    pub target_height: u32,
+    pub viewport_px: [f32; 4],
+    pub scissor_px: [u32; 4],
+    pub scale_factor: f32,
+    pub elapsed_s: f32,
+    pub payload: &'a dyn std::any::Any,
+}
+
+pub type CustomRenderHook = Box<dyn FnMut(CustomRenderContext<'_>) + Send>;
+
 pub struct App {
     platform: PlatformApp,
     fonts: Vec<String>,
     font_data: Vec<Vec<u8>>,
     custom_shaders: Vec<(&'static str, &'static str)>,
+    custom_renderers: Vec<(&'static str, CustomRenderHook)>,
     backdrop_tint: Option<zenthra_core::Color>,
     backdrop_opacity: Option<f32>,
     backdrop_filter: Option<zenthra_core::BackdropFilter>,
@@ -29,6 +47,7 @@ impl App {
             fonts: Vec::new(),
             font_data: Vec::new(),
             custom_shaders: Vec::new(),
+            custom_renderers: Vec::new(),
             backdrop_tint: None,
             backdrop_opacity: None,
             backdrop_filter: None,
@@ -37,6 +56,14 @@ impl App {
 
     pub fn register_custom_shader(mut self, id: &'static str, source: &'static str) -> Self {
         self.custom_shaders.push((id, source));
+        self
+    }
+
+    pub fn register_custom_renderer<F>(mut self, id: &'static str, hook: F) -> Self
+    where
+        F: FnMut(CustomRenderContext<'_>) + Send + 'static,
+    {
+        self.custom_renderers.push((id, Box::new(hook)));
         self
     }
 
@@ -167,6 +194,10 @@ impl App {
             zenthra_core::ImageSource,
             (std::sync::Arc<wgpu::BindGroup>, u32, u32),
         > = std::collections::HashMap::new();
+        let mut stream_textures: std::collections::HashMap<
+            u64,
+            (wgpu::Texture, std::sync::Arc<wgpu::BindGroup>, u32, u32, u64),
+        > = std::collections::HashMap::new();
         let mut image_sizes: std::collections::HashMap<zenthra_core::ImageSource, (u32, u32)> =
             std::collections::HashMap::new();
         let mut texture_lru: std::collections::VecDeque<zenthra_core::ImageSource> =
@@ -209,6 +240,9 @@ impl App {
         let custom_shaders_list = std::mem::take(&mut self.custom_shaders);
         let custom_shaders_map: std::collections::HashMap<&'static str, &'static str> =
             custom_shaders_list.into_iter().collect();
+        let custom_renderers_list = std::mem::take(&mut self.custom_renderers);
+        let mut custom_renderers_map: std::collections::HashMap<&'static str, CustomRenderHook> =
+            custom_renderers_list.into_iter().collect();
         let mut custom_pipelines: std::collections::HashMap<
             &'static str,
             wgpu::RenderPipeline,
@@ -295,16 +329,18 @@ impl App {
                 match event {
                     zenthra_platform::event::PlatformEvent::MouseMoved { x, y } => {
                         mouse_pos = (*x as f32 / sf, *y as f32 / sf);
-                        if active_drag.is_some() {
+                        if ui_mouse_down || active_drag.is_some() {
                             needs_redraw = true;
                         }
                     }
-                    zenthra_platform::event::PlatformEvent::MouseWheel { .. } => {
+                    zenthra_platform::event::PlatformEvent::MouseWheel { .. }
+                    | zenthra_platform::event::PlatformEvent::TouchScroll { .. } => {
                         needs_redraw = true;
                     }
                     zenthra_platform::event::PlatformEvent::MouseButton { button, state } => {
                         let was_down = ui_mouse_down;
                         ui_mouse_down = *state == winit::event::ElementState::Pressed;
+                        #[cfg(not(target_os = "android"))]
                         if ui_mouse_down && !was_down {
                             ui_clicked = true;
                             if *button == winit::event::MouseButton::Right {
@@ -317,6 +353,15 @@ impl App {
                             active_drag = None;
                             active_widget_id = None;
                         }
+                        needs_redraw = true;
+                    }
+                    zenthra_platform::event::PlatformEvent::Tap { x, y } => {
+                        mouse_pos = (*x as f32 / sf, *y as f32 / sf);
+                        ui_clicked = true;
+                        needs_redraw = true;
+                    }
+                    zenthra_platform::event::PlatformEvent::PinchZoom { .. }
+                    | zenthra_platform::event::PlatformEvent::PinchPan { .. } => {
                         needs_redraw = true;
                     }
                     zenthra_platform::event::PlatformEvent::KeyDown { key } => {
@@ -402,7 +447,7 @@ impl App {
                         &widget_window_map,
                         &mut next_widget_window_map,
                         &image_sizes,
-                    );
+                    ).with_active_overlays(prev_active_overlays.clone());
 
                     f(&mut ui);
 
@@ -445,8 +490,8 @@ impl App {
 
                     // Sort window overlays by z-index and append them to ui.overlays
                     ui.window_overlays.sort_by(|(id_a, _), (id_b, _)| {
-                        let z_a = ui.interaction_state.get(&zenthra_core::Id::from_u64((id_a.raw() << 8) | 4)).copied().unwrap_or(0.0);
-                        let z_b = ui.interaction_state.get(&zenthra_core::Id::from_u64((id_b.raw() << 8) | 4)).copied().unwrap_or(0.0);
+                        let z_a = ui.interaction_state.get(&zenthra_widgets::z_key(*id_a)).copied().unwrap_or(0.0);
+                        let z_b = ui.interaction_state.get(&zenthra_widgets::z_key(*id_b)).copied().unwrap_or(0.0);
                         z_a.partial_cmp(&z_b).unwrap_or(std::cmp::Ordering::Equal)
                     });
                     for (_, cmds) in ui.window_overlays {
@@ -485,6 +530,42 @@ impl App {
                 // Immediately load available local textures synchronously so continuous video/animation frames never drop
                 for cmd in draws.iter().chain(overlays.iter()) {
                     if let DrawCommand::Image(id_cmd) = cmd {
+                        if let zenthra_core::ImageSource::StreamRgba {
+                            slot_id,
+                            seq,
+                            width,
+                            height,
+                            pixels,
+                        } = &id_cmd.source
+                        {
+                            let safe_w = (*width).max(1);
+                            let safe_h = (*height).max(1);
+                            if let Some((tex, _bg, cw, ch, cached_seq)) = stream_textures.get_mut(slot_id) {
+                                if *cw == safe_w && *ch == safe_h {
+                                    if *cached_seq != *seq {
+                                        zenthra_render::texture::update_raw_rgba_texture(
+                                            queue, tex, pixels, safe_w, safe_h,
+                                        );
+                                        *cached_seq = *seq;
+                                    }
+                                    continue;
+                                }
+                            }
+                            let (tex, bg, rw, rh) = zenthra_render::texture::create_raw_rgba_resources(
+                                &device,
+                                queue,
+                                &ip.texture_bgl,
+                                pixels,
+                                safe_w,
+                                safe_h,
+                            );
+                            stream_textures.insert(
+                                *slot_id,
+                                (tex, std::sync::Arc::new(bg), rw, rh, *seq),
+                            );
+                            image_sizes.insert(id_cmd.source.clone(), (rw, rh));
+                            continue;
+                        }
                         if !texture_cache.contains_key(&id_cmd.source) {
                             let sync_res = match &id_cmd.source {
                                 zenthra_core::ImageSource::Path(p) => {
@@ -661,7 +742,13 @@ impl App {
                                     multiview_mask: None,
                                 });
                                 for (id_cmd, buf) in pending_images.iter() {
-                                    if let Some((bg, _, _)) = texture_cache.get(&id_cmd.source) {
+                                    let bg_opt = match &id_cmd.source {
+                                        zenthra_core::ImageSource::StreamRgba { slot_id, .. } => {
+                                            stream_textures.get(slot_id).map(|e| &e.1)
+                                        }
+                                        other => texture_cache.get(other).map(|e| &e.0),
+                                    };
+                                    if let Some(bg) = bg_opt {
                                         ip.draw(&mut pass, bg, buf, 1);
                                     }
                                 }
@@ -760,6 +847,60 @@ impl App {
                                 pending_rects.push(inst);
                             }
                             DrawCommand::Image(id_cmd) => {
+                                if let zenthra_core::ImageSource::StreamRgba { slot_id, .. } = &id_cmd.source {
+                                    if stream_textures.contains_key(slot_id) {
+                                        let mut inst = id_cmd.instance;
+                                        inst.pos[0] *= sf; inst.pos[1] *= sf;
+                                        inst.size[0] *= sf; inst.size[1] *= sf;
+                                        inst.radius[0] *= sf; inst.radius[1] *= sf;
+                                        inst.radius[2] *= sf; inst.radius[3] *= sf;
+                                        inst.border_width *= sf;
+                                        inst.shadow_offset[0] *= sf; inst.shadow_offset[1] *= sf;
+                                        inst.shadow_blur *= sf;
+                                        inst.clip_rect[0] *= sf; inst.clip_rect[1] *= sf;
+                                        inst.clip_rect[2] *= sf; inst.clip_rect[3] *= sf;
+
+                                        if !pending_texts.is_empty() {
+                                            let rx = inst.pos[0];
+                                            let ry = inst.pos[1];
+                                            let rw = inst.size[0];
+                                            let rh = inst.size[1];
+                                            let overlaps_text = pending_texts.iter().any(|td| {
+                                                let cx = td.clip[0] * sf;
+                                                let cy = td.clip[1] * sf;
+                                                let cw = td.clip[2] * sf;
+                                                let ch = td.clip[3] * sf;
+                                                let tx = td.pos[0] * sf;
+                                                let ty = td.pos[1] * sf;
+                                                let font_sz = td.options.font_size * sf;
+                                                let text_w = (td.text.len() as f32 * font_sz * 0.8).min(cw.max(font_sz));
+                                                let text_h = (font_sz * 1.5).min(ch.max(font_sz));
+                                                let text_min_x = tx.max(cx);
+                                                let text_min_y = ty.max(cy);
+                                                let text_max_x = (tx + text_w).min(cx + cw);
+                                                let text_max_y = (ty + text_h).min(cy + ch);
+                                                if text_max_x <= text_min_x || text_max_y <= text_min_y {
+                                                    return false;
+                                                }
+                                                rx < text_max_x && (rx + rw) > text_min_x && ry < text_max_y && (ry + rh) > text_min_y
+                                            });
+                                            if overlaps_text {
+                                                flush_all(encoder,
+                                                    &mut pending_rects, &mut pending_images,
+                                                    &mut pending_texts, &mut pending_overlay_rects,
+                                                    temp_bufs);
+                                            }
+                                        }
+                                        use wgpu::util::DeviceExt;
+                                        let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                                            label: Some("Stream Image Instance"),
+                                            contents: bytemuck::bytes_of(&inst),
+                                            usage: wgpu::BufferUsages::VERTEX,
+                                        });
+                                        pending_images.push((id_cmd, buf));
+                                    }
+                                    continue;
+                                }
                                 // Kick off async load if needed
                                 if !texture_cache.contains_key(&id_cmd.source) {
                                     if !loading_textures.contains(&id_cmd.source) {
@@ -778,12 +919,16 @@ impl App {
                                                 }
                                                 zenthra_core::ImageSource::Thumbnail(p) => {
                                                     std::fs::read(p).map_err(|e| format!("{e:?}")).and_then(|bytes|
-                                                        zenthra_render::texture::create_texture_bind_group_thumbnail(&device2, &queue2, &bgl2, &bytes, 200).map_err(|e| format!("{e:?}")))
+                                                        zenthra_render::texture::create_texture_bind_group_thumbnail(&device2, &queue2, &bgl2, &bytes, 420).map_err(|e| format!("{e:?}")))
                                                 }
                                                 zenthra_core::ImageSource::Bytes(b) => {
                                                     zenthra_render::texture::create_texture_bind_group(&device2, &queue2, &bgl2, b).map_err(|e| format!("{e:?}"))
                                                 }
                                                 zenthra_core::ImageSource::Rgba { width, height, pixels, .. } => {
+                                                    let (bg, w, h) = zenthra_render::texture::create_raw_rgba_bind_group(&device2, &queue2, &bgl2, pixels, *width, *height);
+                                                    Ok((bg, w, h))
+                                                }
+                                                zenthra_core::ImageSource::StreamRgba { width, height, pixels, .. } => {
                                                     let (bg, w, h) = zenthra_render::texture::create_raw_rgba_bind_group(&device2, &queue2, &bgl2, pixels, *width, *height);
                                                     Ok((bg, w, h))
                                                 }
@@ -801,6 +946,11 @@ impl App {
                                         let mut inst = id_cmd.instance;
                                          inst.pos[0] *= sf; inst.pos[1] *= sf;
                                          inst.size[0] *= sf; inst.size[1] *= sf;
+                                         inst.radius[0] *= sf; inst.radius[1] *= sf;
+                                         inst.radius[2] *= sf; inst.radius[3] *= sf;
+                                         inst.border_width *= sf;
+                                         inst.shadow_offset[0] *= sf; inst.shadow_offset[1] *= sf;
+                                         inst.shadow_blur *= sf;
                                          inst.clip_rect[0] *= sf; inst.clip_rect[1] *= sf;
                                          inst.clip_rect[2] *= sf; inst.clip_rect[3] *= sf;
 
@@ -867,6 +1017,7 @@ impl App {
                                 pending_overlay_rects.push(inst);
                             }
                             DrawCommand::BackdropBlur(bd) => {
+                                eprintln!("[ZENTHRA_BLUR] BackdropBlur executing! pos=({}, {}), size=({}, {}), radius={}", bd.x, bd.y, bd.width, bd.height, bd.blur_radius);
                                 // ── Flush everything drawn so far ─────────────
                                 flush_all(encoder,
                                     &mut pending_rects, &mut pending_images,
@@ -1127,6 +1278,53 @@ impl App {
                                     pass.set_bind_group(0, &bg, &[]);
                                     pass.set_bind_group(1, &uniform_bg, &[]);
                                     pass.draw(0..6, 0..1);
+                                }
+                            }
+                            DrawCommand::CustomRender(cr) => {
+                                flush_all(
+                                    encoder,
+                                    &mut pending_rects,
+                                    &mut pending_images,
+                                    &mut pending_texts,
+                                    &mut pending_overlay_rects,
+                                    temp_bufs,
+                                );
+                                if let Some(hook) = custom_renderers_map.get_mut(cr.renderer_id) {
+                                    let vx = cr.rect[0] * sf;
+                                    let vy = cr.rect[1] * sf;
+                                    let vw = (cr.rect[2] * sf).max(1.0);
+                                    let vh = (cr.rect[3] * sf).max(1.0);
+                                    let sx0 = (cr.clip_rect[0] * sf).max(0.0).floor() as u32;
+                                    let sy0 = (cr.clip_rect[1] * sf).max(0.0).floor() as u32;
+                                    let sx1 = ((cr.clip_rect[0] + cr.clip_rect[2]) * sf)
+                                        .min(scratch.width as f32)
+                                        .ceil() as u32;
+                                    let sy1 = ((cr.clip_rect[1] + cr.clip_rect[3]) * sf)
+                                        .min(scratch.height as f32)
+                                        .ceil() as u32;
+                                    let sw = sx1.saturating_sub(sx0);
+                                    let sh = sy1.saturating_sub(sy0);
+                                    if sw > 0 && sh > 0 {
+                                        hook(CustomRenderContext {
+                                            device: &device,
+                                            queue,
+                                            encoder,
+                                            target_view: dst,
+                                            target_format: scratch.format,
+                                            target_width: scratch.width,
+                                            target_height: scratch.height,
+                                            viewport_px: [vx, vy, vw, vh],
+                                            scissor_px: [
+                                                sx0.min(scratch.width),
+                                                sy0.min(scratch.height),
+                                                sw,
+                                                sh,
+                                            ],
+                                            scale_factor: sf,
+                                            elapsed_s: elapsed,
+                                            payload: cr.payload.as_ref(),
+                                        });
+                                    }
                                 }
                             }
                         }

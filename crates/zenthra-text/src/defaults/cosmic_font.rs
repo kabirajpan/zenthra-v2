@@ -47,7 +47,10 @@ impl CosmicFontProvider {
         #[cfg(target_os = "android")]
         {
             let _ = db.load_font_file("/system/fonts/Roboto-Regular.ttf");
+            let _ = db.load_font_file("/system/fonts/NotoColorEmoji.ttf");
+            let _ = db.load_font_file("/system/fonts/NotoColorEmojiCompat.ttf");
             let _ = db.load_fonts_dir("/system/fonts");
+            let _ = db.load_fonts_dir("/product/fonts");
         }
         let _ = db.load_font_data(include_bytes!("../../assets/fonts/Moderniz.otf").to_vec());
 

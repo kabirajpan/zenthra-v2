@@ -258,7 +258,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let gray    = dot(final_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     final_color = vec4<f32>(mix(final_color.rgb, vec3<f32>(gray), grayscale), final_color.a);
-    final_color = vec4<f32>(final_color.rgb * brightness, final_color.a * opacity);
+    final_color = vec4<f32>(final_color.rgb * brightness * opacity, final_color.a * opacity);
 
     if final_color.a <= 0.001 { discard; }
 

@@ -93,6 +93,15 @@ impl<'u, 'a> TextBuilder<'u, 'a> {
     }
 
     #[inline]
+    pub fn truncate(mut self, enabled: bool) -> Self {
+        self.text_style.ellipsis = enabled;
+        if enabled {
+            self.text_style.wrap = TextWrap::None;
+        }
+        self
+    }
+
+    #[inline]
     pub fn id(mut self, id: impl std::hash::Hash) -> Self {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         use std::hash::{Hash, Hasher};

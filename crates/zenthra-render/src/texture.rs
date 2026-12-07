@@ -117,17 +117,19 @@ pub fn create_texture_bind_group(
     Ok((bind_group, w, h))
 }
 
-pub fn create_raw_rgba_bind_group(
+pub fn create_raw_rgba_resources(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     bgl: &wgpu::BindGroupLayout,
     rgba: &[u8],
     w: u32,
     h: u32,
-) -> (wgpu::BindGroup, u32, u32) {
+) -> (wgpu::Texture, wgpu::BindGroup, u32, u32) {
+    let safe_w = w.max(1);
+    let safe_h = h.max(1);
     let size = wgpu::Extent3d {
-        width: w.max(1),
-        height: h.max(1),
+        width: safe_w,
+        height: safe_h,
         depth_or_array_layers: 1,
     };
 
@@ -142,28 +144,7 @@ pub fn create_raw_rgba_bind_group(
         view_formats: &[],
     });
 
-    let expected_len = (w * h * 4) as usize;
-    let upload_slice = if rgba.len() >= expected_len {
-        &rgba[..expected_len]
-    } else {
-        rgba
-    };
-
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        upload_slice,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(4 * w.max(1)),
-            rows_per_image: Some(h.max(1)),
-        },
-        size,
-    );
+    update_raw_rgba_texture(queue, &texture, rgba, safe_w, safe_h);
 
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -191,7 +172,56 @@ pub fn create_raw_rgba_bind_group(
         label: Some("Raw RGBA Image Bind Group"),
     });
 
-    (bind_group, w, h)
+    (texture, bind_group, safe_w, safe_h)
+}
+
+pub fn update_raw_rgba_texture(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    rgba: &[u8],
+    w: u32,
+    h: u32,
+) {
+    let safe_w = w.max(1);
+    let safe_h = h.max(1);
+    let size = wgpu::Extent3d {
+        width: safe_w,
+        height: safe_h,
+        depth_or_array_layers: 1,
+    };
+    let expected_len = (safe_w * safe_h * 4) as usize;
+    let upload_slice = if rgba.len() >= expected_len {
+        &rgba[..expected_len]
+    } else {
+        rgba
+    };
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        upload_slice,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * safe_w),
+            rows_per_image: Some(safe_h),
+        },
+        size,
+    );
+}
+
+pub fn create_raw_rgba_bind_group(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    bgl: &wgpu::BindGroupLayout,
+    rgba: &[u8],
+    w: u32,
+    h: u32,
+) -> (wgpu::BindGroup, u32, u32) {
+    let (_tex, bg, rw, rh) = create_raw_rgba_resources(device, queue, bgl, rgba, w, h);
+    (bg, rw, rh)
 }
 
 pub fn create_texture_bind_group_thumbnail(

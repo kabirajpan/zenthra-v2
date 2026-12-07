@@ -228,8 +228,9 @@ impl<'u, 'a, 'b> SliderBuilder<'u, 'a, 'b> {
         
         // 1. Resolve Layout Sizes
         let w = self.style.width.or(self.track_w).unwrap_or(self.ui.available_width.max(100.0));
+        let min_h = if cfg!(target_os = "android") { 40.0 } else { 20.0 };
         let h = self.style.height.unwrap_or_else(|| {
-            self.thumb_h.max(self.track_h).max(20.0) + self.style.padding.vertical()
+            self.thumb_h.max(self.track_h).max(min_h) + self.style.padding.vertical()
         });
 
         // 2. Hit-testing Bounds
@@ -267,7 +268,8 @@ impl<'u, 'a, 'b> SliderBuilder<'u, 'a, 'b> {
             self.ui.cursor_icon = crate::text::CursorIcon::Pointer;
         }
 
-        if (self.ui.clicked && is_hovered && self.ui.can_interact(self.id)) || is_active {
+        let should_start_drag = (self.ui.mouse_down || self.ui.clicked) && is_hovered && self.ui.can_interact(self.id);
+        if should_start_drag || is_active {
             if track_w_hit > 0.0 {
                 let relative_mouse_x = self.ui.mouse_x - track_x_start_hit;
                 let new_percent = (relative_mouse_x / track_w_hit).clamp(0.0, 1.0);
@@ -285,7 +287,7 @@ impl<'u, 'a, 'b> SliderBuilder<'u, 'a, 'b> {
                 }
             }
 
-            if self.ui.clicked && is_hovered {
+            if should_start_drag && !is_active {
                 clicked = true;
                 self.ui.claim_active(self.id);
                 self.ui.active_drag = Some(crate::ui::ScrollDrag {

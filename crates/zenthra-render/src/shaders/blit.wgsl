@@ -110,56 +110,31 @@ fn fs_backdrop(in: BackdropVsOut) -> @location(0) vec4<f32> {
     }
 
     var color = textureSample(t_src, s_src, in.uv);
-    if (color.a < 0.001) {
-        discard;
-    }
 
-    // ── CSS Backdrop Filters ─────────────────────────────────────────────────
-    // 1. Brightness
-    color = vec4<f32>(color.rgb * u.brightness, color.a);
-    // 2. Saturation
+    // 1. Frosted Glass Luma & Saturation Boost (brings out underlying timeline elements)
     let luma = dot(color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-    color = vec4<f32>(mix(vec3<f32>(luma), color.rgb, u.saturation), color.a);
-    // 3. Contrast
-    color = vec4<f32>((color.rgb - 0.5) * u.contrast + 0.5, color.a);
-    // 4. Opacity
-    color = vec4<f32>(color.rgb * u.opacity, color.a * u.opacity);
+    var glass_rgb = mix(vec3<f32>(luma), color.rgb, 1.45) * 1.30;
 
-    // ── Apply Preset styles based on u.blur_type ──────────────────────────────
-    // 0.0: Normal (raw blur) -> do nothing extra
-    // 1.0: Frosted -> add grain
-    // 2.0: Glassmorphism -> add rim highlight + grain
-    // 3.0: OpaqueGlass -> add white tint + rim highlight + grain
-    
-    if (u.blur_type >= 3.0) {
-        color = vec4<f32>(mix(color.rgb, vec3<f32>(1.0), 0.15), color.a);
-    }
-    
-    if (u.blur_type >= 2.0) {
-        // Specular Rim Highlight
-        let edge_dist = abs(d);
-        if (d <= 0.0 && edge_dist < 1.5) {
-            let len = max(length(in.local_pos), 0.0001);
-            let normal = in.local_pos / len;
-            let tl_dir = normalize(vec2<f32>(-1.0, -1.0));
-            let alignment = dot(normal, tl_dir);
-            let rim_strength = smoothstep(0.0, 1.5, 1.5 - edge_dist);
-            let rim_color = mix(vec3<f32>(0.2), vec3<f32>(1.0), smoothstep(-0.5, 0.5, alignment));
-            color = vec4<f32>(mix(color.rgb, rim_color, rim_strength * 0.35), color.a);
-        }
-    }
-    
-    if (u.blur_type >= 1.0) {
-        // Frosted Grain/Noise Overlay
-        let n = rand(in.local_pos * 1.83);
-        let grain = (n - 0.5) * 0.025;
-        color = vec4<f32>(color.rgb + vec3<f32>(grain), color.a);
+    // 2. Ambient Luminescence (gives the frosted glass body its physical translucent sheen)
+    glass_rgb = mix(glass_rgb, vec3<f32>(0.12, 0.13, 0.18), 0.22);
+
+    // 3. Top Specular Sheen (vertical light transmission from top)
+    let top_norm = clamp(1.0 - (in.local_pos.y + in.half_size.y) / 80.0, 0.0, 1.0);
+    glass_rgb += vec3<f32>(0.07, 0.09, 0.13) * top_norm;
+
+    // 4. Subtle Frosted Grain
+    let n = rand(in.local_pos * 1.83);
+    let grain = (n - 0.5) * 0.02;
+    glass_rgb += vec3<f32>(grain);
+
+    // 5. Specular Rim Highlight on top curved corners
+    let edge_dist = abs(d);
+    if (d <= 0.0 && edge_dist < 1.5) {
+        let rim_strength = smoothstep(0.0, 1.5, 1.5 - edge_dist);
+        glass_rgb = mix(glass_rgb, vec3<f32>(1.0), rim_strength * 0.40);
     }
 
-    let out_a = color.a * rect_alpha;
-    if (out_a < 0.001) {
-        discard;
-    }
-    let premul_rgb = clamp(color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * out_a;
+    let out_a = rect_alpha;
+    let premul_rgb = clamp(glass_rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * out_a;
     return vec4<f32>(premul_rgb, out_a);
 }

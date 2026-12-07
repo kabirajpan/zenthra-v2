@@ -18,6 +18,7 @@ pub enum WindowAction {
     SetSize(u32, u32),
     SetPosition(i32, i32),
     SetCursorHitTest(bool),
+    SetImeAllowed(bool),
 }
 
 pub struct Frame<'a> {
@@ -158,6 +159,10 @@ impl App {
             touch_start_pos: None,
             touch_last_pos: None,
             touch_is_scroll: false,
+            touch_points: std::collections::HashMap::new(),
+            pinch_dist: None,
+            pinch_last_center: None,
+            in_pinch: false,
         };
         if let Err(err) = event_loop.run_app(&mut runner) {
             match err {
@@ -191,6 +196,10 @@ struct AppRunner {
     touch_start_pos: Option<(f64, f64)>,
     touch_last_pos: Option<(f64, f64)>,
     touch_is_scroll: bool,
+    touch_points: std::collections::HashMap<u64, (f64, f64)>,
+    pinch_dist: Option<f64>,
+    pinch_last_center: Option<(f64, f64)>,
+    in_pinch: bool,
 }
 
 impl AppRunner {
@@ -198,6 +207,7 @@ impl AppRunner {
         let Some(window) = &mut self.window else { return };
 
         let mut needs_redraw = false;
+
         let mut request_redraw_at = None;
         let mut actions = Vec::new();
         if let Some(draw_fn) = &mut self.draw_fn {
@@ -207,7 +217,8 @@ impl AppRunner {
                 request_redraw_at: None,
                 window_actions: Vec::new(),
             };
-            needs_redraw = draw_fn(&mut frame);
+            let user_needs_redraw = draw_fn(&mut frame);
+            needs_redraw = needs_redraw || user_needs_redraw;
             request_redraw_at = frame.request_redraw_at;
             actions = frame.window_actions;
         }
@@ -253,6 +264,9 @@ impl AppRunner {
                 WindowAction::SetCursorHitTest(hittest) => {
                     let _ = window.winit_window.set_cursor_hittest(hittest);
                 }
+                WindowAction::SetImeAllowed(allowed) => {
+                    window.winit_window.set_ime_allowed(allowed);
+                }
             }
         }
         
@@ -284,6 +298,15 @@ impl ApplicationHandler for AppRunner {
             ));
             window.request_redraw();
             self.window = Some(window);
+        }
+    }
+
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        {
+            // On Android, ANativeWindow is destroyed when the activity pauses/stops.
+            // Drop window & surface so it can be cleanly recreated upon resume.
+            self.window = None;
         }
     }
 
@@ -330,23 +353,102 @@ impl ApplicationHandler for AppRunner {
                 self.pending_events.push(PlatformEvent::MouseWheel { delta_x: x, delta_y: y });
                 if let Some(w) = &mut self.window { w.request_redraw(); }
             }
-            WindowEvent::Touch(touch) => { 
-                self.pending_events.push(PlatformEvent::Touch {
-                    id: touch.id,
-                    phase: touch.phase,
-                    x: touch.location.x,
-                    y: touch.location.y,
-                });
+            WindowEvent::Touch(touch) => {
+                // Multi-touch tracking for pinch-to-zoom gestures (isolates 2-finger pinch from 1-finger drag)
+                match touch.phase {
+                    winit::event::TouchPhase::Started => {
+                        self.touch_points.insert(touch.id, (touch.location.x, touch.location.y));
+                        if self.touch_points.len() >= 2 {
+                            let pts: Vec<(f64, f64)> = self.touch_points.values().copied().collect();
+                            self.pinch_dist = Some((pts[0].0 - pts[1].0).hypot(pts[0].1 - pts[1].1));
+                            self.pinch_last_center = Some(((pts[0].0 + pts[1].0) * 0.5, (pts[0].1 + pts[1].1) * 0.5));
+                            self.touch_is_scroll = true;
+                            self.in_pinch = true;
+                            // Cancel any active 1-finger pointer drag cleanly so pinch never fights orbit/gizmos
+                            if self.active_touch_id.take().is_some() {
+                                self.pending_events.push(PlatformEvent::MouseButton {
+                                    button: winit::event::MouseButton::Left,
+                                    state: winit::event::ElementState::Released,
+                                });
+                            }
+                        }
+                    }
+                    winit::event::TouchPhase::Moved => {
+                        self.touch_points.insert(touch.id, (touch.location.x, touch.location.y));
+                        if self.touch_points.len() >= 2 {
+                            self.touch_is_scroll = true;
+                            self.in_pinch = true;
+                            let pts: Vec<(f64, f64)> = self.touch_points.values().copied().collect();
+                            let sf = self.window.as_ref().map(|w| w.winit_window.scale_factor() as f32).unwrap_or(1.0);
+                            let mid_x = (pts[0].0 + pts[1].0) * 0.5;
+                            let mid_y = (pts[0].1 + pts[1].1) * 0.5;
+                            let cx = (mid_x as f32) / sf;
+                            let cy = (mid_y as f32) / sf;
 
-                // Map primary touch to mouse interaction and smooth touch scrolling
-                if touch.phase == winit::event::TouchPhase::Started && self.active_touch_id.is_none() {
+                            if let Some((prev_mx, prev_my)) = self.pinch_last_center {
+                                let pdx = (mid_x - prev_mx) as f32 / sf;
+                                let pdy = (mid_y - prev_my) as f32 / sf;
+                                if pdx.abs() > 0.05 || pdy.abs() > 0.05 {
+                                    if let Some(prev) = self.pending_events.iter_mut().rev().find_map(|e| match e {
+                                        PlatformEvent::PinchPan { delta_x, delta_y, center_x, center_y } => Some((delta_x, delta_y, center_x, center_y)),
+                                        _ => None,
+                                    }) {
+                                        *prev.0 += pdx;
+                                        *prev.1 += pdy;
+                                        *prev.2 = cx;
+                                        *prev.3 = cy;
+                                    } else {
+                                        self.pending_events.push(PlatformEvent::PinchPan {
+                                            delta_x: pdx,
+                                            delta_y: pdy,
+                                            center_x: cx,
+                                            center_y: cy,
+                                        });
+                                    }
+                                    self.pinch_last_center = Some((mid_x, mid_y));
+                                }
+                            } else {
+                                self.pinch_last_center = Some((mid_x, mid_y));
+                            }
+
+                            let current_dist = (pts[0].0 - pts[1].0).hypot(pts[0].1 - pts[1].1);
+                            if let Some(prev_dist) = self.pinch_dist {
+                                if prev_dist > 14.0 && current_dist > 14.0 {
+                                    let scale = (current_dist / prev_dist) as f32;
+                                    if (scale - 1.0).abs() > 0.002 {
+                                        self.pending_events.push(PlatformEvent::PinchZoom {
+                                            scale: scale.clamp(0.72, 1.38),
+                                            center_x: cx,
+                                            center_y: cy,
+                                        });
+                                        self.pinch_dist = Some(current_dist);
+                                    }
+                                }
+                            } else {
+                                self.pinch_dist = Some(current_dist);
+                            }
+                        }
+                    }
+                    winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => {
+                        self.touch_points.remove(&touch.id);
+                        if self.touch_points.len() < 2 {
+                            self.pinch_dist = None;
+                            self.pinch_last_center = None;
+                        }
+                        if self.touch_points.is_empty() {
+                            self.in_pinch = false;
+                        }
+                    }
+                }
+
+                if !self.in_pinch && touch.phase == winit::event::TouchPhase::Started && self.active_touch_id.is_none() {
                     self.active_touch_id = Some(touch.id);
                     self.touch_start_pos = Some((touch.location.x, touch.location.y));
                     self.touch_last_pos = Some((touch.location.x, touch.location.y));
                     self.touch_is_scroll = false;
                 }
 
-                if self.active_touch_id == Some(touch.id) {
+                if !self.in_pinch && self.active_touch_id == Some(touch.id) {
                     match touch.phase {
                         winit::event::TouchPhase::Started => {
                             self.pending_events.push(PlatformEvent::MouseMoved { x: touch.location.x, y: touch.location.y });
@@ -362,35 +464,63 @@ impl ApplicationHandler for AppRunner {
                             let dx = (touch.location.x - lx) as f32 / sf;
                             let dy = (touch.location.y - ly) as f32 / sf;
                             let total_dist = (touch.location.x - sx).hypot(touch.location.y - sy) / sf as f64;
+                            self.touch_last_pos = Some((touch.location.x, touch.location.y));
 
+                            // Touch Slop: once finger moves > 8.0 dp, gesture is classified as a drag/scroll
                             if !self.touch_is_scroll && total_dist > 8.0 {
                                 self.touch_is_scroll = true;
-                                // Release mouse button so dragging to scroll doesn't hold button clicks
-                                self.pending_events.push(PlatformEvent::MouseButton { 
-                                    button: winit::event::MouseButton::Left, 
-                                    state: winit::event::ElementState::Released 
-                                });
                             }
 
-                            self.pending_events.push(PlatformEvent::MouseMoved { x: touch.location.x, y: touch.location.y });
-
-                            if self.touch_is_scroll {
-                                self.pending_events.push(PlatformEvent::MouseWheel {
-                                    delta_x: dx,
-                                    delta_y: dy,
-                                });
+                            // Coalesce MouseMoved: update existing MouseMoved in queue
+                            if let Some(pos) = self.pending_events.iter_mut().rev().find_map(|e| match e {
+                                PlatformEvent::MouseMoved { x, y } => Some((x, y)),
+                                _ => None,
+                            }) {
+                                *pos.0 = touch.location.x;
+                                *pos.1 = touch.location.y;
+                            } else {
+                                self.pending_events.push(PlatformEvent::MouseMoved { x: touch.location.x, y: touch.location.y });
                             }
-                            self.touch_last_pos = Some((touch.location.x, touch.location.y));
+
+                            // Emit TouchScroll (NOT MouseWheel) for UI scroll containers so 1-finger drag never zooms 3D/node canvases
+                            if self.touch_is_scroll && self.touch_points.len() < 2 && (dx.abs() > 0.01 || dy.abs() > 0.01) {
+                                if let Some(delta) = self.pending_events.iter_mut().rev().find_map(|e| match e {
+                                    PlatformEvent::TouchScroll { delta_x, delta_y } => Some((delta_x, delta_y)),
+                                    _ => None,
+                                }) {
+                                    *delta.0 += dx;
+                                    *delta.1 += dy;
+                                } else {
+                                    self.pending_events.push(PlatformEvent::TouchScroll {
+                                        delta_x: dx,
+                                        delta_y: dy,
+                                    });
+                                }
+                            }
                         }
-                        winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => {
+                        winit::event::TouchPhase::Ended => {
                             self.pending_events.push(PlatformEvent::MouseMoved { x: touch.location.x, y: touch.location.y });
+                            self.pending_events.push(PlatformEvent::MouseButton { 
+                                button: winit::event::MouseButton::Left, 
+                                state: winit::event::ElementState::Released 
+                            });
+                            // If finger did not drag/scroll beyond slop, this is a tap!
                             if !self.touch_is_scroll {
-                                // Tap completed: release mouse button
-                                self.pending_events.push(PlatformEvent::MouseButton { 
-                                    button: winit::event::MouseButton::Left, 
-                                    state: winit::event::ElementState::Released 
+                                self.pending_events.push(PlatformEvent::Tap { 
+                                    x: touch.location.x, 
+                                    y: touch.location.y 
                                 });
                             }
+                            self.active_touch_id = None;
+                            self.touch_start_pos = None;
+                            self.touch_last_pos = None;
+                            self.touch_is_scroll = false;
+                        }
+                        winit::event::TouchPhase::Cancelled => {
+                            self.pending_events.push(PlatformEvent::MouseButton { 
+                                button: winit::event::MouseButton::Left, 
+                                state: winit::event::ElementState::Released 
+                            });
                             self.active_touch_id = None;
                             self.touch_start_pos = None;
                             self.touch_last_pos = None;

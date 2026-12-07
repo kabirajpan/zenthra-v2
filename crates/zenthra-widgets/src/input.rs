@@ -1,7 +1,7 @@
 use crate::ui::{Ui, DrawCommand, OverlayRectDraw, ScrollDrag};
 use crate::text::TextBuilder;
 use crate::style_ext::BoxStyleExt;
-use zenthra_core::{BoxStyle, Color, EdgeInsets, Id, IntoBorder, Role, SemanticNode, Rect, Styleable};
+use zenthra_core::{Align, BoxStyle, Color, EdgeInsets, Id, IntoBorder, Role, SemanticNode, Rect, Styleable};
 use zenthra_platform::event::PlatformEvent;
 use zenthra_text::prelude::{TextOptions, CosmicFontProvider, ShapedGlyph};
 use zenthra_text::traits::FontProvider;
@@ -149,6 +149,9 @@ fn find_word_bounds(text: &str, cursor: usize) -> (usize, usize) {
     (start, end)
 }
 
+#[cfg(target_os = "android")]
+static ANDROID_CLIPBOARD: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
 fn get_clipboard_text() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
@@ -163,6 +166,17 @@ fn get_clipboard_text() -> Option<String> {
                             return Some(s);
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        if let Ok(guard) = ANDROID_CLIPBOARD.read() {
+            if let Some(ref text) = *guard {
+                if !text.is_empty() {
+                    return Some(text.clone());
                 }
             }
         }
@@ -213,6 +227,13 @@ fn set_clipboard_text(_text: &str) {
         }
     }
 
+    #[cfg(target_os = "android")]
+    {
+        if let Ok(mut guard) = ANDROID_CLIPBOARD.write() {
+            *guard = Some(_text.to_string());
+        }
+    }
+
     #[cfg(not(target_os = "android"))]
     if let Ok(mut cb) = arboard::Clipboard::new() {
         let _ = cb.set_text(_text);
@@ -240,6 +261,7 @@ pub struct InputBuilder<'u, 'a, 'b> {
     placeholder_color: Option<Color>,
     render_mode: Option<zenthra_core::RenderMode>,
     select_all: bool,
+    pub text_align: Align,
 }
 
 impl<'u, 'a, 'b> Styleable for InputBuilder<'u, 'a, 'b> {
@@ -292,6 +314,7 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
             placeholder_color: None,
             render_mode: None,
             select_all: false,
+            text_align: Align::Left,
         }
     }
 
@@ -321,6 +344,16 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
 
     pub fn scrollable(mut self, s: bool) -> Self {
         self.scrollable = s;
+        self
+    }
+
+    pub fn text_align(mut self, align: Align) -> Self {
+        self.text_align = align;
+        self
+    }
+
+    pub fn center(mut self) -> Self {
+        self.text_align = Align::Center;
         self
     }
 
@@ -452,6 +485,18 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
             self.style.height.unwrap_or(h_content + self.style.padding.vertical())
         };
         let mut w_view = (w_box - self.style.padding.horizontal()).max(0.0);
+        let pad_h = self.style.padding.horizontal();
+        let calc_offset = |w_b: f32, w_t: f32, align: Align| -> f32 {
+            let avail = (w_b - pad_h).max(0.0);
+            if align == Align::Center && w_t < avail {
+                ((avail - w_t) * 0.5).max(0.0)
+            } else if align == Align::Right && w_t < avail {
+                (avail - w_t).max(0.0)
+            } else {
+                0.0
+            }
+        };
+        let mut start_offset_x = calc_offset(w_box, w_text_raw, self.text_align);
 
         // --- 2. Hit Testing & Event Handling ---
         let mut cursor_index = *self.ui.cursor_state.get(&self.id).unwrap_or(&self.buffer.len());
@@ -774,7 +819,14 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                             }
                             winit::keyboard::KeyCode::Enter | winit::keyboard::KeyCode::NumpadEnter => {
                                 submitted = true;
+                                self.ui.focused_id = None;
+                                self.ui.hide_soft_keyboard();
                                 self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Submit);
+                            }
+                            winit::keyboard::KeyCode::Escape => {
+                                self.ui.focused_id = None;
+                                self.ui.hide_soft_keyboard();
+                                self.ui.consume_back();
                             }
                             _ => {}
                         }
@@ -794,10 +846,11 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
             let drag_id = Id::from_u64(self.id.raw() ^ 0x00D7_A600);
 
             let (sx, _sy) = *self.ui.scroll_state.get(&self.id).unwrap_or(&(0.0, 0.0));
-            let rel_x = self.ui.mouse_x - (self.x + self.style.padding.left - sx);
+            let rel_x = self.ui.mouse_x - (self.x + self.style.padding.left + start_offset_x - sx);
 
             if self.ui.clicked && is_hovered {
                 self.ui.focused_id = Some(self.id);
+                self.ui.show_soft_keyboard();
                 needs_auto_scroll = true;
                 self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Click);
 
@@ -893,6 +946,12 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                     }
                 }
             }
+
+            if self.ui.clicked && !is_hovered && is_focused {
+                self.ui.focused_id = None;
+                self.ui.hide_soft_keyboard();
+                is_focused = false;
+            }
             
             if let Some(anchor) = selection_anchor {
                 self.ui.cursor_state.insert(sel_anchor_id, anchor);
@@ -935,6 +994,7 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                 let min_w = self.style.min_width.unwrap_or(0.0);
                 w_box = if self.style.fill_x { max_available_w } else { self.style.width.unwrap_or_else(|| (w_text_raw + self.style.padding.horizontal()).min(max_available_w)).max(min_w) };
                 w_view = (w_box - self.style.padding.horizontal()).max(0.0);
+                start_offset_x = calc_offset(w_box, w_text_raw, self.text_align);
             }
         }
 
@@ -1043,7 +1103,7 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
         let mut text_builder = TextBuilder::new(self.ui, text_to_draw)
             .color(draw_color)
             .wrap(zenthra_text::prelude::TextWrap::None)
-            .pos(self.x + self.style.padding.left - scroll_x, self.y + self.style.padding.top)
+            .pos(self.x + self.style.padding.left + start_offset_x - scroll_x, self.y + self.style.padding.top)
             .clip_rect(self.x, self.y, w_box, h_box);
         text_builder.text_style = clean_text_style;
         text_builder.text_style.color = draw_color;
@@ -1067,7 +1127,7 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                     }
                 }
                 if let (Some(x0), Some(x1)) = (min_x, max_x) {
-                    let sel_x = self.x + self.style.padding.left + x0 - scroll_x;
+                    let sel_x = self.x + self.style.padding.left + start_offset_x + x0 - scroll_x;
                     let sel_y = self.y + self.style.padding.top;
                     let sel_w = (x1 - x0).max(2.0);
                     let sel_color = self.selection_color.unwrap_or(Color::rgba(0.2, 0.5, 0.9, 0.35));
@@ -1106,7 +1166,7 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                     }
                 }
 
-                let cx = lx + self.x + self.style.padding.left - scroll_x;
+                let cx = lx + self.x + self.style.padding.left + start_offset_x - scroll_x;
                 let cy = self.y + self.style.padding.top;
                 
                 // Smart Blink: Solid while typing, blink when idle

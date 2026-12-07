@@ -22,6 +22,7 @@ pub struct ButtonBuilder<'u, 'a> {
 
     pub hover_state: Option<crate::macros::WidgetStateOverrides>,
     pub active_state: Option<crate::macros::WidgetStateOverrides>,
+    pub min_touch_size: Option<f32>,
 }
 
 impl<'u, 'a> Styleable for ButtonBuilder<'u, 'a> {
@@ -69,7 +70,15 @@ impl<'u, 'a> ButtonBuilder<'u, 'a> {
             align: zenthra_core::Align::Center,
             hover_state: None,
             active_state: None,
+            min_touch_size: None,
         }
+    }
+
+    /// Explicitly sets the minimum interactive touch target size (e.g. 44dp or 48dp).
+    /// Defaults to 44dp on Android and 0 (exact bounds) on desktop.
+    pub fn min_touch_size(mut self, size: f32) -> Self {
+        self.min_touch_size = Some(size);
+        self
     }
 
     pub fn id(mut self, id: impl std::hash::Hash) -> Self {
@@ -175,12 +184,20 @@ impl<'u, 'a> ButtonBuilder<'u, 'a> {
             (x + self.ui.offset_x, y + self.ui.offset_y)
         };
 
-        let is_hovered = self.ui.is_hovered(
+        let min_size = self.min_touch_size.unwrap_or({
+            #[cfg(target_os = "android")]
+            { 44.0 }
+            #[cfg(not(target_os = "android"))]
+            { 0.0 }
+        });
+
+        let is_hovered = self.ui.is_hovered_min(
             self.id,
             actual_ox,
             actual_oy,
             final_w,
             final_h,
+            min_size,
         );
 
         let is_pressed = if self.ui.mouse_down {

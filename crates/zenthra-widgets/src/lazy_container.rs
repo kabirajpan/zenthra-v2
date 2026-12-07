@@ -157,9 +157,10 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
             // Clone events to avoid borrow conflict
             let events: Vec<_> = ui.input_events.iter().cloned().collect();
             for event in &events {
-                if let PlatformEvent::MouseWheel { delta_y, delta_x, .. } = event {
-                    let step_y = if delta_y.abs() <= 5.0 { delta_y * 38.0 } else { *delta_y };
-                    let step_x = if delta_x.abs() <= 5.0 { delta_x * 38.0 } else { *delta_x };
+                if let PlatformEvent::MouseWheel { delta_y, delta_x, .. }
+                | PlatformEvent::TouchScroll { delta_y, delta_x, .. } = event {
+                    let step_y = *delta_y;
+                    let step_x = *delta_x;
                     scroll_y -= step_y;
                     scroll_x -= step_x;
                     ui.needs_redraw = true;
@@ -324,5 +325,6 @@ fn apply_clip(cmd: &mut DrawCommand, clip: [f32; 4]) {
         DrawCommand::Image(i)         => i.instance.clip_rect = clip,
         DrawCommand::BackdropBlur(b)  => b.clip_rect = clip,
         DrawCommand::CustomPostProcess(b) => b.clip_rect = clip,
+        DrawCommand::CustomRender(c)      => c.clip_rect = clip,
     }
 }

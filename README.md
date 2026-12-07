@@ -13,7 +13,7 @@ Immediate-mode UI for native Rust apps. Zenthra owns the GPU pipeline (wgpu), la
 - **API reference:** [docs.rs/zenthra](https://docs.rs/zenthra)
 - **Crate:** [`zenthra` 0.2.x](https://crates.io/crates/zenthra)
 
-Linux, Windows, and macOS are supported through `winit` + `wgpu`. Linux is the primary development target. Android is available via `android-activity` and is still early.
+Linux, Windows, and macOS are supported through `winit` + `wgpu`. Linux is the primary development target. Android is supported via `android-activity` (see [Android Architecture & Roadmap](docs/android/README.md)).
 
 ---
 
