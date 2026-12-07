@@ -192,10 +192,21 @@ impl BlurPipeline {
             ],
         });
 
+        self.encode_pass(encoder, &uniform_bg, &texture_bg, dst_view, &kind);
+    }
+
+    fn encode_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        uniform_bg: &wgpu::BindGroup,
+        texture_bg: &wgpu::BindGroup,
+        dst_view: &wgpu::TextureView,
+        kind: &BlurPassKind,
+    ) {
         let pipeline = match kind {
-            BlurPassKind::Downsample   => &self.downsample_pipeline,
-            BlurPassKind::Upsample     => &self.upsample_pipeline,
-            BlurPassKind::Box { .. }   => &self.box_pipeline,
+            BlurPassKind::Downsample => &self.downsample_pipeline,
+            BlurPassKind::Upsample   => &self.upsample_pipeline,
+            BlurPassKind::Box { .. } => &self.box_pipeline,
         };
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -216,10 +227,85 @@ impl BlurPipeline {
         });
 
         pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &uniform_bg, &[]);
-        pass.set_bind_group(1, &texture_bg, &[]);
+        pass.set_bind_group(0, uniform_bg, &[]);
+        pass.set_bind_group(1, texture_bg, &[]);
         pass.draw(0..3, 0..1);
     }
+
+    fn run_pass_cached(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        scratch: &BlurScratch,
+        src: BlurSrcTex,
+        src_view: &wgpu::TextureView,
+        dst_view: &wgpu::TextureView,
+        src_w: u32,
+        src_h: u32,
+        offset: f32,
+        kind: BlurPassKind,
+    ) {
+        let Some(cache) = &scratch.cache else {
+            self.run_pass(device, encoder, src_view, dst_view, src_w, src_h, offset, kind);
+            return;
+        };
+
+        let direction = match &kind {
+            BlurPassKind::Box { horizontal } => if *horizontal { 0.0 } else { 1.0 },
+            _ => 0.0,
+        };
+        let uniforms = BlurUniforms {
+            texel_size: [1.0 / src_w as f32, 1.0 / src_h as f32],
+            offset,
+            direction,
+        };
+
+        let texture_bg = match src {
+            BlurSrcTex::FullA => &cache.full_a_bg,
+            BlurSrcTex::Mip(idx) => &cache.mips_bg[idx],
+        };
+
+        let mut pool = cache.uniform_pool.lock().expect("BlurUniformPool poisoned");
+        let idx = pool.cursor;
+        pool.cursor += 1;
+        if idx >= pool.slots.len() {
+            let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Blur Cached Uniform"),
+                contents: bytemuck::bytes_of(&uniforms),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Blur Cached Uniform BG"),
+                layout: &self.uniform_bgl,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buf.as_entire_binding(),
+                }],
+            });
+            pool.slots.push((buf, bg));
+        } else {
+            queue.write_buffer(&pool.slots[idx].0, 0, bytemuck::bytes_of(&uniforms));
+        }
+        self.encode_pass(encoder, &pool.slots[idx].1, texture_bg, dst_view, &kind);
+    }
+}
+
+#[derive(Copy, Clone)]
+enum BlurSrcTex {
+    FullA,
+    Mip(usize),
+}
+
+struct BlurUniformPool {
+    slots: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    cursor: usize,
+}
+
+pub struct BlurScratchCache {
+    full_a_bg: wgpu::BindGroup,
+    mips_bg: [wgpu::BindGroup; 4],
+    uniform_pool: std::sync::Mutex<BlurUniformPool>,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -241,6 +327,7 @@ pub struct BlurScratch {
     pub mips_v:   [wgpu::TextureView; 4],
     pub mip_w:    [u32; 4],
     pub mip_h:    [u32; 4],
+    pub cache:    Option<BlurScratchCache>,
 }
 
 impl BlurScratch {
@@ -284,13 +371,190 @@ impl BlurScratch {
             mips[i].create_view(&wgpu::TextureViewDescriptor::default())
         });
 
-        Self { width, height, format, full_a, full_a_v, full_b, full_b_v, mips, mips_v, mip_w, mip_h }
+        Self {
+            width,
+            height,
+            format,
+            full_a,
+            full_a_v,
+            full_b,
+            full_b_v,
+            mips,
+            mips_v,
+            mip_w,
+            mip_h,
+            cache: None,
+        }
+    }
+
+    pub fn with_pipeline(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+        pipeline: &BlurPipeline,
+    ) -> Self {
+        let mut scratch = Self::new(device, width, height, format);
+        let mk_tex_bg = |view: &wgpu::TextureView, label: &str| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &pipeline.texture_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&pipeline.sampler),
+                    },
+                ],
+            })
+        };
+        let full_a_bg = mk_tex_bg(&scratch.full_a_v, "Blur Cached Full A BG");
+        let mips_bg = std::array::from_fn(|i| mk_tex_bg(&scratch.mips_v[i], "Blur Cached Mip BG"));
+        scratch.cache = Some(BlurScratchCache {
+            full_a_bg,
+            mips_bg,
+            uniform_pool: std::sync::Mutex::new(BlurUniformPool {
+                slots: Vec::with_capacity(8),
+                cursor: 0,
+            }),
+        });
+        scratch
+    }
+
+    pub fn begin_frame(&self) {
+        if let Some(cache) = &self.cache {
+            if let Ok(mut pool) = cache.uniform_pool.lock() {
+                pool.cursor = 0;
+            }
+        }
     }
 
     /// Returns true if the scratch buffers need to be recreated.
     pub fn needs_resize(&self, width: u32, height: u32) -> bool {
         self.width != width || self.height != height
     }
+}
+
+fn run_kawase_pyramid(
+    pipeline: &BlurPipeline,
+    scratch: &BlurScratch,
+    device: &wgpu::Device,
+    queue: Option<&wgpu::Queue>,
+    encoder: &mut wgpu::CommandEncoder,
+    scene_view: &wgpu::TextureView,
+    num_passes: usize,
+    radius: f32,
+) {
+    let emit = |src: BlurSrcTex,
+                sview: &wgpu::TextureView,
+                dview: &wgpu::TextureView,
+                sw: u32,
+                sh: u32,
+                off: f32,
+                kind: BlurPassKind,
+                encoder: &mut wgpu::CommandEncoder| {
+        if let Some(q) = queue {
+            pipeline.run_pass_cached(device, q, encoder, scratch, src, sview, dview, sw, sh, off, kind);
+        } else {
+            pipeline.run_pass(device, encoder, sview, dview, sw, sh, off, kind);
+        }
+    };
+
+    let offset0 = 0.5 * radius / num_passes as f32;
+    emit(
+        BlurSrcTex::FullA,
+        scene_view,
+        &scratch.mips_v[0],
+        scratch.width,
+        scratch.height,
+        offset0,
+        BlurPassKind::Downsample,
+        encoder,
+    );
+
+    for i in 1..num_passes {
+        let offset = (i as f32 + 0.5) * radius / num_passes as f32;
+        emit(
+            BlurSrcTex::Mip(i - 1),
+            &scratch.mips_v[i - 1],
+            &scratch.mips_v[i],
+            scratch.mip_w[i - 1],
+            scratch.mip_h[i - 1],
+            offset,
+            BlurPassKind::Downsample,
+            encoder,
+        );
+    }
+
+    for i in (0..num_passes - 1).rev() {
+        let offset = (i as f32 + 0.5) * radius / num_passes as f32;
+        emit(
+            BlurSrcTex::Mip(i + 1),
+            &scratch.mips_v[i + 1],
+            &scratch.mips_v[i],
+            scratch.mip_w[i + 1],
+            scratch.mip_h[i + 1],
+            offset,
+            BlurPassKind::Upsample,
+            encoder,
+        );
+    }
+}
+
+/// Fast Dual Kawase backdrop pass: reuses pre-allocated uniform slots & texture
+/// bind groups and returns `mip[0]` directly for `radius >= 5.0` (skipping the
+/// redundant full-screen upsample pass before linear `blit_to_clipped`).
+pub fn run_kawase_backdrop<'a>(
+    pipeline: &BlurPipeline,
+    scratch: &'a BlurScratch,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    encoder: &mut wgpu::CommandEncoder,
+    scene_view: &wgpu::TextureView,
+    radius: f32,
+) -> &'a wgpu::TextureView {
+    if radius <= 0.0 {
+        pipeline.run_pass_cached(
+            device, queue, encoder, scratch,
+            BlurSrcTex::FullA, scene_view, &scratch.full_b_v,
+            scratch.width, scratch.height, 0.0, BlurPassKind::Upsample,
+        );
+        return &scratch.full_b_v;
+    }
+
+    if radius < 5.0 {
+        pipeline.run_pass_cached(
+            device, queue, encoder, scratch,
+            BlurSrcTex::FullA, scene_view, &scratch.full_b_v,
+            scratch.width, scratch.height, radius, BlurPassKind::Downsample,
+        );
+        return &scratch.full_b_v;
+    }
+
+    let num_passes = if radius < 12.0 {
+        1usize
+    } else if radius < 25.0 {
+        2usize
+    } else if radius < 40.0 {
+        3usize
+    } else {
+        4usize
+    };
+
+    run_kawase_pyramid(
+        pipeline,
+        scratch,
+        device,
+        Some(queue),
+        encoder,
+        scene_view,
+        num_passes,
+        radius,
+    );
+    &scratch.mips_v[0]
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -342,39 +606,16 @@ pub fn run_kawase_blur(
         4usize
     };
 
-    // ── 1. Downsample chain ───────────────────────────────────────────────
-    // Pass 0: scene → mip[0]  (half size)
-    {
-        let offset = 0.5 * radius / num_passes as f32;
-        pipeline.run_pass(
-            device, encoder,
-            scene_view, &scratch.mips_v[0],
-            scratch.width, scratch.height,
-            offset, BlurPassKind::Downsample,
-        );
-    }
-    // Passes 1 to num_passes-1: mip[i-1] → mip[i]
-    for i in 1..num_passes {
-        let offset = (i as f32 + 0.5) * radius / num_passes as f32;
-        pipeline.run_pass(
-            device, encoder,
-            &scratch.mips_v[i - 1], &scratch.mips_v[i],
-            scratch.mip_w[i - 1], scratch.mip_h[i - 1],
-            offset, BlurPassKind::Downsample,
-        );
-    }
-
-    // ── 2. Upsample chain ─────────────────────────────────────────────────
-    // Passes num_passes-2 down to 0: mip[i+1] → mip[i]
-    for i in (0..num_passes - 1).rev() {
-        let offset = (i as f32 + 0.5) * radius / num_passes as f32;
-        pipeline.run_pass(
-            device, encoder,
-            &scratch.mips_v[i + 1], &scratch.mips_v[i],
-            scratch.mip_w[i + 1], scratch.mip_h[i + 1],
-            offset, BlurPassKind::Upsample,
-        );
-    }
+    run_kawase_pyramid(
+        pipeline,
+        scratch,
+        device,
+        None,
+        encoder,
+        scene_view,
+        num_passes,
+        radius,
+    );
 
     // ── 3. Final upsample mip[0] → out_view (full res) ───────────────────
     {

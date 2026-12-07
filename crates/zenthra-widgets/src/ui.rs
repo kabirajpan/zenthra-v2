@@ -466,6 +466,8 @@ impl<'a> Ui<'a> {
         }
         if self.current_z_index > 0.0 {
             self.interaction_state.insert(z_key(id), self.current_z_index);
+        } else {
+            self.interaction_state.remove(&z_key(id));
         }
         self.id_log.push(id);
     }

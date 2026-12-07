@@ -1,5 +1,5 @@
 use zenthra_platform::app::{App as PlatformApp, Frame};
-use zenthra_render::{RectPipeline, BlurPipeline, BlurScratch, BlitPipeline, run_kawase_blur};
+use zenthra_render::{RectPipeline, BlurPipeline, BlurScratch, BlitPipeline, run_kawase_blur, run_kawase_backdrop};
 use zenthra_text::prelude::*;
 use zenthra_widgets::ui::DrawCommand;
 use zenthra_widgets::Ui;
@@ -412,9 +412,11 @@ impl App {
             let scratch = {
                 let needs_new = blur_scratch.as_ref().map_or(true, |s| s.needs_resize(width, height));
                 if needs_new {
-                    blur_scratch = Some(BlurScratch::new(&device, width, height, config.format));
+                    blur_scratch = Some(BlurScratch::with_pipeline(&device, width, height, config.format, bp));
                 }
-                blur_scratch.as_ref().unwrap()
+                let s = blur_scratch.as_ref().unwrap();
+                s.begin_frame();
+                s
             };
 
             let font_system = engine.font_system();
@@ -1017,18 +1019,16 @@ impl App {
                                 pending_overlay_rects.push(inst);
                             }
                             DrawCommand::BackdropBlur(bd) => {
-                                eprintln!("[ZENTHRA_BLUR] BackdropBlur executing! pos=({}, {}), size=({}, {}), radius={}", bd.x, bd.y, bd.width, bd.height, bd.blur_radius);
                                 // ── Flush everything drawn so far ─────────────
                                 flush_all(encoder,
                                     &mut pending_rects, &mut pending_images,
                                     &mut pending_texts, &mut pending_overlay_rects,
                                     temp_bufs);
 
-                                // ── Execute requested blur pass: full_a → mips → full_b ──
-                                run_kawase_blur(
-                                    bp, scratch, &device, encoder,
-                                    &scratch.full_a_v,   // read scene
-                                    &scratch.full_b_v,   // write blurred
+                                // ── Execute cached Kawase pass: full_a → mips[0] ──
+                                let blurred_view = run_kawase_backdrop(
+                                    bp, scratch, &device, queue, encoder,
+                                    &scratch.full_a_v,
                                     bd.blur_radius * sf,
                                 );
 
@@ -1049,7 +1049,7 @@ impl App {
                                 };
                                 blitp.blit_to_clipped(
                                     &device, encoder,
-                                    &scratch.full_b_v,
+                                    blurred_view,
                                     dst,
                                     rect_pos,
                                     rect_size,
