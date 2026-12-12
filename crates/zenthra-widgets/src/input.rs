@@ -1,9 +1,11 @@
-use crate::ui::{Ui, DrawCommand, OverlayRectDraw, ScrollDrag};
-use crate::text::TextBuilder;
 use crate::style_ext::BoxStyleExt;
-use zenthra_core::{Align, BoxStyle, Color, EdgeInsets, Id, IntoBorder, Role, SemanticNode, Rect, Styleable};
+use crate::text::TextBuilder;
+use crate::ui::{DrawCommand, OverlayRectDraw, ScrollDrag, Ui};
+use zenthra_core::{
+    Align, BoxStyle, Color, EdgeInsets, Id, IntoBorder, Rect, Role, SemanticNode, Styleable,
+};
 use zenthra_platform::event::PlatformEvent;
-use zenthra_text::prelude::{TextOptions, CosmicFontProvider, ShapedGlyph};
+use zenthra_text::prelude::{CosmicFontProvider, ShapedGlyph, TextOptions};
 use zenthra_text::traits::FontProvider;
 
 const CTRL_STATE_KEY: Id = Id::from_u64(0xFEED_C071);
@@ -86,7 +88,7 @@ fn find_word_bounds(text: &str, cursor: usize) -> (usize, usize) {
         return (0, 0);
     }
     let cursor = cursor.min(text.len());
-    
+
     let char_at = text[cursor..].chars().next();
     let char_before = if cursor > 0 {
         text[..cursor].chars().next_back()
@@ -110,7 +112,9 @@ fn find_word_bounds(text: &str, cursor: usize) -> (usize, usize) {
 
     let mut start = cursor;
     if let Some(c) = char_at {
-        if (is_word && (c.is_alphanumeric() || c == '_')) || (is_ws && c.is_whitespace() && c != '\n') {
+        if (is_word && (c.is_alphanumeric() || c == '_'))
+            || (is_ws && c.is_whitespace() && c != '\n')
+        {
             // on matching char
         } else if cursor > 0 {
             start = cursor - char_before.map(|c| c.len_utf8()).unwrap_or(0);
@@ -173,6 +177,11 @@ fn get_clipboard_text() -> Option<String> {
 
     #[cfg(target_os = "android")]
     {
+        if let Some(text) = crate::ui::read_from_system_clipboard() {
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
         if let Ok(guard) = ANDROID_CLIPBOARD.read() {
             if let Some(ref text) = *guard {
                 if !text.is_empty() {
@@ -229,6 +238,7 @@ fn set_clipboard_text(_text: &str) {
 
     #[cfg(target_os = "android")]
     {
+        crate::ui::copy_to_system_clipboard(_text);
         if let Ok(mut guard) = ANDROID_CLIPBOARD.write() {
             *guard = Some(_text.to_string());
         }
@@ -391,11 +401,12 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
     where
         F: FnMut(String) + 'a,
     {
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Change(crate::ui::EventValue::String(val)) = event {
-                f(val.clone());
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Change(crate::ui::EventValue::String(val)) = event {
+                    f(val.clone());
+                }
+            });
         self
     }
 
@@ -403,11 +414,12 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
     where
         F: FnMut(bool) + 'a,
     {
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Hover(hovered) = event {
-                f(*hovered);
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Hover(hovered) = event {
+                    f(*hovered);
+                }
+            });
         self
     }
 
@@ -450,39 +462,52 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
             self.ui.cursor_state.insert(sel_anchor_id, 0);
             self.ui.cursor_state.insert(self.id, self.buffer.len());
         }
-        
+
         // --- 1. Initial Measure (for hit-testing and initial sizing) ---
         let text_to_measure = if self.buffer.is_empty() {
             self.placeholder.as_deref().unwrap_or("")
         } else {
             &self.buffer
         };
-        let (mut w_text_raw, h_content, mut shaped_buffer) = if let Some(fs) = self.ui.font_system.as_ref() {
-            let mut adapter = CosmicFontProvider::new_with_system(fs.clone());
-            let mut options = TextOptions::new()
-                .size(self.text_style.font_size * self.ui.font_scale)
-                .font_weight(self.text_style.font_weight)
-                .wrap(zenthra_text::prelude::TextWrap::None);
-            options.font_style = self.text_style.font_style;
-            options.line_height = self.text_style.line_height;
-            if let Some(ref family) = self.text_style.font_family {
-                options = options.font_family(family.clone());
-            }
-            let buffer = adapter.shape(text_to_measure, &options);
-            let (cw, _ch) = buffer.content_size();
-            let m = adapter.metrics(&options);
-            (cw, m.line_height(), Some(buffer))
-        } else {
-            (self.style.min_width.unwrap_or(0.0), 20.0, None)
-        };
+        let (mut w_text_raw, h_content, mut shaped_buffer) =
+            if let Some(fs) = self.ui.font_system.as_ref() {
+                let mut adapter = CosmicFontProvider::new_with_system(fs.clone());
+                let mut options = TextOptions::new()
+                    .size(self.text_style.font_size * self.ui.font_scale)
+                    .font_weight(self.text_style.font_weight)
+                    .wrap(zenthra_text::prelude::TextWrap::None);
+                options.font_style = self.text_style.font_style;
+                options.line_height = self.text_style.line_height;
+                if let Some(ref family) = self.text_style.font_family {
+                    options = options.font_family(family.clone());
+                }
+                let buffer = adapter.shape(text_to_measure, &options);
+                let (cw, _ch) = buffer.content_size();
+                let m = adapter.metrics(&options);
+                (cw, m.line_height(), Some(buffer))
+            } else {
+                (self.style.min_width.unwrap_or(0.0), 20.0, None)
+            };
 
         let min_w = self.style.min_width.unwrap_or(0.0);
         let max_available_w = (self.ui.max_x - self.x - self.style.margin.right).max(min_w);
-        let mut w_box = if self.style.fill_x { max_available_w } else { self.style.width.unwrap_or_else(|| (w_text_raw + self.style.padding.horizontal()).min(max_available_w)).max(min_w) };
-        let h_box = if self.style.fill_y {
-            (self.ui.max_y - self.y - self.style.margin.bottom).max(h_content + self.style.padding.vertical())
+        let mut w_box = if self.style.fill_x {
+            max_available_w
         } else {
-            self.style.height.unwrap_or(h_content + self.style.padding.vertical())
+            self.style
+                .width
+                .unwrap_or_else(|| {
+                    (w_text_raw + self.style.padding.horizontal()).min(max_available_w)
+                })
+                .max(min_w)
+        };
+        let h_box = if self.style.fill_y {
+            (self.ui.max_y - self.y - self.style.margin.bottom)
+                .max(h_content + self.style.padding.vertical())
+        } else {
+            self.style
+                .height
+                .unwrap_or(h_content + self.style.padding.vertical())
         };
         let mut w_view = (w_box - self.style.padding.horizontal()).max(0.0);
         let pad_h = self.style.padding.horizontal();
@@ -499,7 +524,11 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
         let mut start_offset_x = calc_offset(w_box, w_text_raw, self.text_align);
 
         // --- 2. Hit Testing & Event Handling ---
-        let mut cursor_index = *self.ui.cursor_state.get(&self.id).unwrap_or(&self.buffer.len());
+        let mut cursor_index = *self
+            .ui
+            .cursor_state
+            .get(&self.id)
+            .unwrap_or(&self.buffer.len());
         cursor_index = cursor_index.min(self.buffer.len());
         if !self.buffer.is_char_boundary(cursor_index) {
             cursor_index = self.buffer.len();
@@ -513,20 +542,44 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
             }
         }
 
-        let mut is_ctrl_down = self.ui.interaction_state.get(&CTRL_STATE_KEY).copied().unwrap_or(0.0) > 0.5;
-        let mut is_shift_down = self.ui.interaction_state.get(&SHIFT_STATE_KEY).copied().unwrap_or(0.0) > 0.5;
-        let mut is_alt_down = self.ui.interaction_state.get(&ALT_STATE_KEY).copied().unwrap_or(0.0) > 0.5;
+        let mut is_ctrl_down = self
+            .ui
+            .interaction_state
+            .get(&CTRL_STATE_KEY)
+            .copied()
+            .unwrap_or(0.0)
+            > 0.5;
+        let mut is_shift_down = self
+            .ui
+            .interaction_state
+            .get(&SHIFT_STATE_KEY)
+            .copied()
+            .unwrap_or(0.0)
+            > 0.5;
+        let mut is_alt_down = self
+            .ui
+            .interaction_state
+            .get(&ALT_STATE_KEY)
+            .copied()
+            .unwrap_or(0.0)
+            > 0.5;
 
         let (actual_x, actual_y) = if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
-            (rect.origin.x + self.ui.offset_x, rect.origin.y + self.ui.offset_y)
+            (
+                rect.origin.x + self.ui.offset_x,
+                rect.origin.y + self.ui.offset_y,
+            )
         } else {
             (self.x + self.ui.offset_x, self.y + self.ui.offset_y)
         };
-        let is_hovered = self.ui.is_hovered(self.id, actual_x, actual_y, w_box, h_box);
+        let is_hovered = self
+            .ui
+            .is_hovered(self.id, actual_x, actual_y, w_box, h_box);
         if is_hovered {
             self.ui.cursor_icon = crate::text::CursorIcon::Text;
         }
-        self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Hover(is_hovered));
+        self.ui
+            .dispatch_event(self.id, crate::ui::WidgetEvent::Hover(is_hovered));
         let mut needs_auto_scroll = false;
         let mut changed = false;
         let mut submitted = false;
@@ -535,36 +588,43 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
             let events = std::mem::take(&mut self.ui.input_events);
             for event in &events {
                 match event {
-                    PlatformEvent::KeyUp { key } => {
-                        match key {
-                            winit::keyboard::KeyCode::ControlLeft | winit::keyboard::KeyCode::ControlRight |
-                            winit::keyboard::KeyCode::SuperLeft | winit::keyboard::KeyCode::SuperRight => {
-                                is_ctrl_down = false;
-                                self.ui.interaction_state.insert(CTRL_STATE_KEY, 0.0);
-                            }
-                            winit::keyboard::KeyCode::ShiftLeft | winit::keyboard::KeyCode::ShiftRight => {
-                                is_shift_down = false;
-                                self.ui.interaction_state.insert(SHIFT_STATE_KEY, 0.0);
-                            }
-                            winit::keyboard::KeyCode::AltLeft | winit::keyboard::KeyCode::AltRight => {
-                                is_alt_down = false;
-                                self.ui.interaction_state.insert(ALT_STATE_KEY, 0.0);
-                            }
-                            _ => {}
+                    PlatformEvent::KeyUp { key } => match key {
+                        winit::keyboard::KeyCode::ControlLeft
+                        | winit::keyboard::KeyCode::ControlRight
+                        | winit::keyboard::KeyCode::SuperLeft
+                        | winit::keyboard::KeyCode::SuperRight => {
+                            is_ctrl_down = false;
+                            self.ui.interaction_state.insert(CTRL_STATE_KEY, 0.0);
                         }
-                    }
+                        winit::keyboard::KeyCode::ShiftLeft
+                        | winit::keyboard::KeyCode::ShiftRight => {
+                            is_shift_down = false;
+                            self.ui.interaction_state.insert(SHIFT_STATE_KEY, 0.0);
+                        }
+                        winit::keyboard::KeyCode::AltLeft | winit::keyboard::KeyCode::AltRight => {
+                            is_alt_down = false;
+                            self.ui.interaction_state.insert(ALT_STATE_KEY, 0.0);
+                        }
+                        _ => {}
+                    },
                     PlatformEvent::CharTyped(c) if is_focused => {
                         match *c {
                             '\u{1}' => {
                                 // Ctrl+A
                                 selection_anchor = Some(0);
                                 cursor_index = self.buffer.len();
-                                self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
+                                self.ui
+                                    .interaction_state
+                                    .insert(self.id, self.ui.elapsed_time);
                                 self.ui.needs_redraw = true;
                             }
                             '\u{3}' => {
                                 // Ctrl+C
-                                let (s, e, has_sel) = get_selection_bounds(selection_anchor, cursor_index, self.buffer.len());
+                                let (s, e, has_sel) = get_selection_bounds(
+                                    selection_anchor,
+                                    cursor_index,
+                                    self.buffer.len(),
+                                );
                                 if has_sel {
                                     set_clipboard_text(&self.buffer[s..e]);
                                 } else if !self.buffer.is_empty() {
@@ -573,7 +633,11 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                             }
                             '\u{18}' => {
                                 // Ctrl+X
-                                let (s, e, has_sel) = get_selection_bounds(selection_anchor, cursor_index, self.buffer.len());
+                                let (s, e, has_sel) = get_selection_bounds(
+                                    selection_anchor,
+                                    cursor_index,
+                                    self.buffer.len(),
+                                );
                                 if has_sel {
                                     set_clipboard_text(&self.buffer[s..e]);
                                     self.buffer.drain(s..e);
@@ -581,7 +645,9 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                                     selection_anchor = None;
                                     changed = true;
                                     needs_auto_scroll = true;
-                                    self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
+                                    self.ui
+                                        .interaction_state
+                                        .insert(self.id, self.ui.elapsed_time);
                                 }
                             }
                             '\u{16}' => {
@@ -589,7 +655,11 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                                 if let Some(text) = get_clipboard_text() {
                                     let clean_text = text.replace(['\r', '\n'], "");
                                     if !clean_text.is_empty() {
-                                        let (s, e, has_sel) = get_selection_bounds(selection_anchor, cursor_index, self.buffer.len());
+                                        let (s, e, has_sel) = get_selection_bounds(
+                                            selection_anchor,
+                                            cursor_index,
+                                            self.buffer.len(),
+                                        );
                                         if has_sel {
                                             self.buffer.drain(s..e);
                                             cursor_index = s;
@@ -599,12 +669,18 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                                         cursor_index += clean_text.len();
                                         changed = true;
                                         needs_auto_scroll = true;
-                                        self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
+                                        self.ui
+                                            .interaction_state
+                                            .insert(self.id, self.ui.elapsed_time);
                                     }
                                 }
                             }
                             _ if !is_ctrl_down && !c.is_control() && *c != '\r' && *c != '\n' => {
-                                let (s, e, has_sel) = get_selection_bounds(selection_anchor, cursor_index, self.buffer.len());
+                                let (s, e, has_sel) = get_selection_bounds(
+                                    selection_anchor,
+                                    cursor_index,
+                                    self.buffer.len(),
+                                );
                                 if has_sel {
                                     self.buffer.drain(s..e);
                                     cursor_index = s;
@@ -614,234 +690,301 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                                 cursor_index += c.len_utf8();
                                 needs_auto_scroll = true;
                                 changed = true;
-                                self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
+                                self.ui
+                                    .interaction_state
+                                    .insert(self.id, self.ui.elapsed_time);
                             }
                             _ => {}
                         }
                     }
-                    PlatformEvent::KeyDown { key } if is_focused => {
-                        match key {
-                            winit::keyboard::KeyCode::ControlLeft | winit::keyboard::KeyCode::ControlRight |
-                            winit::keyboard::KeyCode::SuperLeft | winit::keyboard::KeyCode::SuperRight => {
-                                is_ctrl_down = true;
-                                self.ui.interaction_state.insert(CTRL_STATE_KEY, 1.0);
+                    PlatformEvent::KeyDown { key } if is_focused => match key {
+                        winit::keyboard::KeyCode::ControlLeft
+                        | winit::keyboard::KeyCode::ControlRight
+                        | winit::keyboard::KeyCode::SuperLeft
+                        | winit::keyboard::KeyCode::SuperRight => {
+                            is_ctrl_down = true;
+                            self.ui.interaction_state.insert(CTRL_STATE_KEY, 1.0);
+                        }
+                        winit::keyboard::KeyCode::ShiftLeft
+                        | winit::keyboard::KeyCode::ShiftRight => {
+                            is_shift_down = true;
+                            self.ui.interaction_state.insert(SHIFT_STATE_KEY, 1.0);
+                        }
+                        winit::keyboard::KeyCode::AltLeft | winit::keyboard::KeyCode::AltRight => {
+                            is_alt_down = true;
+                            self.ui.interaction_state.insert(ALT_STATE_KEY, 1.0);
+                        }
+                        winit::keyboard::KeyCode::KeyA if is_ctrl_down => {
+                            selection_anchor = Some(0);
+                            cursor_index = self.buffer.len();
+                            self.ui
+                                .interaction_state
+                                .insert(self.id, self.ui.elapsed_time);
+                            self.ui.needs_redraw = true;
+                        }
+                        winit::keyboard::KeyCode::KeyC if is_ctrl_down => {
+                            let (s, e, has_sel) = get_selection_bounds(
+                                selection_anchor,
+                                cursor_index,
+                                self.buffer.len(),
+                            );
+                            if has_sel {
+                                set_clipboard_text(&self.buffer[s..e]);
+                            } else if !self.buffer.is_empty() {
+                                set_clipboard_text(&self.buffer);
                             }
-                            winit::keyboard::KeyCode::ShiftLeft | winit::keyboard::KeyCode::ShiftRight => {
-                                is_shift_down = true;
-                                self.ui.interaction_state.insert(SHIFT_STATE_KEY, 1.0);
+                        }
+                        winit::keyboard::KeyCode::KeyX if is_ctrl_down => {
+                            let (s, e, has_sel) = get_selection_bounds(
+                                selection_anchor,
+                                cursor_index,
+                                self.buffer.len(),
+                            );
+                            if has_sel {
+                                set_clipboard_text(&self.buffer[s..e]);
+                                self.buffer.drain(s..e);
+                                cursor_index = s;
+                                selection_anchor = None;
+                                changed = true;
+                                needs_auto_scroll = true;
+                                self.ui
+                                    .interaction_state
+                                    .insert(self.id, self.ui.elapsed_time);
+                            } else if !self.buffer.is_empty() {
+                                set_clipboard_text(&self.buffer);
+                                self.buffer.clear();
+                                cursor_index = 0;
+                                selection_anchor = None;
+                                changed = true;
+                                needs_auto_scroll = true;
+                                self.ui
+                                    .interaction_state
+                                    .insert(self.id, self.ui.elapsed_time);
                             }
-                            winit::keyboard::KeyCode::AltLeft | winit::keyboard::KeyCode::AltRight => {
-                                is_alt_down = true;
-                                self.ui.interaction_state.insert(ALT_STATE_KEY, 1.0);
-                            }
-                            winit::keyboard::KeyCode::KeyA if is_ctrl_down => {
-                                selection_anchor = Some(0);
-                                cursor_index = self.buffer.len();
-                                self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
-                                self.ui.needs_redraw = true;
-                            }
-                            winit::keyboard::KeyCode::KeyC if is_ctrl_down => {
-                                let (s, e, has_sel) = get_selection_bounds(selection_anchor, cursor_index, self.buffer.len());
-                                if has_sel {
-                                    set_clipboard_text(&self.buffer[s..e]);
-                                } else if !self.buffer.is_empty() {
-                                    set_clipboard_text(&self.buffer);
-                                }
-                            }
-                            winit::keyboard::KeyCode::KeyX if is_ctrl_down => {
-                                let (s, e, has_sel) = get_selection_bounds(selection_anchor, cursor_index, self.buffer.len());
-                                if has_sel {
-                                    set_clipboard_text(&self.buffer[s..e]);
-                                    self.buffer.drain(s..e);
-                                    cursor_index = s;
-                                    selection_anchor = None;
-                                    changed = true;
-                                    needs_auto_scroll = true;
-                                    self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
-                                } else if !self.buffer.is_empty() {
-                                    set_clipboard_text(&self.buffer);
-                                    self.buffer.clear();
-                                    cursor_index = 0;
-                                    selection_anchor = None;
-                                    changed = true;
-                                    needs_auto_scroll = true;
-                                    self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
-                                }
-                            }
-                            winit::keyboard::KeyCode::KeyV if is_ctrl_down => {
-                                if let Some(text) = get_clipboard_text() {
-                                    let clean_text = text.replace(['\r', '\n'], "");
-                                    if !clean_text.is_empty() {
-                                        let (s, e, has_sel) = get_selection_bounds(selection_anchor, cursor_index, self.buffer.len());
-                                        if has_sel {
-                                            self.buffer.drain(s..e);
-                                            cursor_index = s;
-                                            selection_anchor = None;
-                                        }
-                                        self.buffer.insert_str(cursor_index, &clean_text);
-                                        cursor_index += clean_text.len();
-                                        changed = true;
-                                        needs_auto_scroll = true;
-                                        self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
+                        }
+                        winit::keyboard::KeyCode::KeyV if is_ctrl_down => {
+                            if let Some(text) = get_clipboard_text() {
+                                let clean_text = text.replace(['\r', '\n'], "");
+                                if !clean_text.is_empty() {
+                                    let (s, e, has_sel) = get_selection_bounds(
+                                        selection_anchor,
+                                        cursor_index,
+                                        self.buffer.len(),
+                                    );
+                                    if has_sel {
+                                        self.buffer.drain(s..e);
+                                        cursor_index = s;
+                                        selection_anchor = None;
                                     }
-                                }
-                            }
-                            winit::keyboard::KeyCode::Backspace => {
-                                let (s, e, has_sel) = get_selection_bounds(selection_anchor, cursor_index, self.buffer.len());
-                                if has_sel {
-                                    self.buffer.drain(s..e);
-                                    cursor_index = s;
-                                    selection_anchor = None;
+                                    self.buffer.insert_str(cursor_index, &clean_text);
+                                    cursor_index += clean_text.len();
                                     changed = true;
                                     needs_auto_scroll = true;
-                                    self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
-                                } else if is_ctrl_down || is_alt_down {
-                                    let prev_word = find_prev_word_boundary(&self.buffer, cursor_index);
-                                    if prev_word < cursor_index {
-                                        self.buffer.drain(prev_word..cursor_index);
-                                        cursor_index = prev_word;
-                                        changed = true;
-                                        needs_auto_scroll = true;
-                                        self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
-                                    }
+                                    self.ui
+                                        .interaction_state
+                                        .insert(self.id, self.ui.elapsed_time);
+                                }
+                            }
+                        }
+                        winit::keyboard::KeyCode::Backspace => {
+                            let (s, e, has_sel) = get_selection_bounds(
+                                selection_anchor,
+                                cursor_index,
+                                self.buffer.len(),
+                            );
+                            if has_sel {
+                                self.buffer.drain(s..e);
+                                cursor_index = s;
+                                selection_anchor = None;
+                                changed = true;
+                                needs_auto_scroll = true;
+                                self.ui
+                                    .interaction_state
+                                    .insert(self.id, self.ui.elapsed_time);
+                            } else if is_ctrl_down || is_alt_down {
+                                let prev_word = find_prev_word_boundary(&self.buffer, cursor_index);
+                                if prev_word < cursor_index {
+                                    self.buffer.drain(prev_word..cursor_index);
+                                    cursor_index = prev_word;
+                                    changed = true;
+                                    needs_auto_scroll = true;
+                                    self.ui
+                                        .interaction_state
+                                        .insert(self.id, self.ui.elapsed_time);
+                                }
+                            } else if cursor_index > 0 {
+                                let mut chars = self.buffer[..cursor_index].chars();
+                                if let Some(c) = chars.next_back() {
+                                    let len = c.len_utf8();
+                                    self.buffer.remove(cursor_index - len);
+                                    cursor_index -= len;
+                                    needs_auto_scroll = true;
+                                    changed = true;
+                                    self.ui
+                                        .interaction_state
+                                        .insert(self.id, self.ui.elapsed_time);
+                                }
+                            }
+                        }
+                        winit::keyboard::KeyCode::Delete => {
+                            let (s, e, has_sel) = get_selection_bounds(
+                                selection_anchor,
+                                cursor_index,
+                                self.buffer.len(),
+                            );
+                            if has_sel {
+                                self.buffer.drain(s..e);
+                                cursor_index = s;
+                                selection_anchor = None;
+                                changed = true;
+                                needs_auto_scroll = true;
+                                self.ui
+                                    .interaction_state
+                                    .insert(self.id, self.ui.elapsed_time);
+                            } else if is_ctrl_down || is_alt_down {
+                                let next_word = find_next_word_boundary(&self.buffer, cursor_index);
+                                if next_word > cursor_index {
+                                    self.buffer.drain(cursor_index..next_word);
+                                    changed = true;
+                                    needs_auto_scroll = true;
+                                    self.ui
+                                        .interaction_state
+                                        .insert(self.id, self.ui.elapsed_time);
+                                }
+                            } else if cursor_index < self.buffer.len() {
+                                let mut chars = self.buffer[cursor_index..].chars();
+                                if let Some(_c) = chars.next() {
+                                    self.buffer.remove(cursor_index);
+                                    needs_auto_scroll = true;
+                                    changed = true;
+                                    self.ui
+                                        .interaction_state
+                                        .insert(self.id, self.ui.elapsed_time);
+                                }
+                            }
+                        }
+                        winit::keyboard::KeyCode::ArrowLeft => {
+                            let (s, _e, has_sel) = get_selection_bounds(
+                                selection_anchor,
+                                cursor_index,
+                                self.buffer.len(),
+                            );
+                            if has_sel && !is_shift_down {
+                                cursor_index = s;
+                                selection_anchor = None;
+                            } else {
+                                if is_shift_down && selection_anchor.is_none() {
+                                    selection_anchor = Some(cursor_index);
+                                }
+                                if is_ctrl_down || is_alt_down {
+                                    cursor_index =
+                                        find_prev_word_boundary(&self.buffer, cursor_index);
                                 } else if cursor_index > 0 {
                                     let mut chars = self.buffer[..cursor_index].chars();
                                     if let Some(c) = chars.next_back() {
-                                        let len = c.len_utf8();
-                                        self.buffer.remove(cursor_index - len);
-                                        cursor_index -= len;
-                                        needs_auto_scroll = true;
-                                        changed = true;
-                                        self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
+                                        cursor_index -= c.len_utf8();
                                     }
                                 }
-                            }
-                            winit::keyboard::KeyCode::Delete => {
-                                let (s, e, has_sel) = get_selection_bounds(selection_anchor, cursor_index, self.buffer.len());
-                                if has_sel {
-                                    self.buffer.drain(s..e);
-                                    cursor_index = s;
+                                if !is_shift_down {
                                     selection_anchor = None;
-                                    changed = true;
-                                    needs_auto_scroll = true;
-                                    self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
-                                } else if is_ctrl_down || is_alt_down {
-                                    let next_word = find_next_word_boundary(&self.buffer, cursor_index);
-                                    if next_word > cursor_index {
-                                        self.buffer.drain(cursor_index..next_word);
-                                        changed = true;
-                                        needs_auto_scroll = true;
-                                        self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
-                                    }
+                                }
+                            }
+                            self.ui
+                                .interaction_state
+                                .insert(self.id, self.ui.elapsed_time);
+                            self.ui.needs_redraw = true;
+                            needs_auto_scroll = true;
+                        }
+                        winit::keyboard::KeyCode::ArrowRight => {
+                            let (_s, e, has_sel) = get_selection_bounds(
+                                selection_anchor,
+                                cursor_index,
+                                self.buffer.len(),
+                            );
+                            if has_sel && !is_shift_down {
+                                cursor_index = e;
+                                selection_anchor = None;
+                            } else {
+                                if is_shift_down && selection_anchor.is_none() {
+                                    selection_anchor = Some(cursor_index);
+                                }
+                                if is_ctrl_down || is_alt_down {
+                                    cursor_index =
+                                        find_next_word_boundary(&self.buffer, cursor_index);
                                 } else if cursor_index < self.buffer.len() {
                                     let mut chars = self.buffer[cursor_index..].chars();
-                                    if let Some(_c) = chars.next() {
-                                        self.buffer.remove(cursor_index);
-                                        needs_auto_scroll = true;
-                                        changed = true;
-                                        self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
+                                    if let Some(c) = chars.next() {
+                                        cursor_index += c.len_utf8();
                                     }
                                 }
-                            }
-                            winit::keyboard::KeyCode::ArrowLeft => {
-                                let (s, _e, has_sel) = get_selection_bounds(selection_anchor, cursor_index, self.buffer.len());
-                                if has_sel && !is_shift_down {
-                                    cursor_index = s;
-                                    selection_anchor = None;
-                                } else {
-                                    if is_shift_down && selection_anchor.is_none() {
-                                        selection_anchor = Some(cursor_index);
-                                    }
-                                    if is_ctrl_down || is_alt_down {
-                                        cursor_index = find_prev_word_boundary(&self.buffer, cursor_index);
-                                    } else if cursor_index > 0 {
-                                        let mut chars = self.buffer[..cursor_index].chars();
-                                        if let Some(c) = chars.next_back() {
-                                            cursor_index -= c.len_utf8();
-                                        }
-                                    }
-                                    if !is_shift_down {
-                                        selection_anchor = None;
-                                    }
-                                }
-                                self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
-                                self.ui.needs_redraw = true;
-                                needs_auto_scroll = true;
-                            }
-                            winit::keyboard::KeyCode::ArrowRight => {
-                                let (_s, e, has_sel) = get_selection_bounds(selection_anchor, cursor_index, self.buffer.len());
-                                if has_sel && !is_shift_down {
-                                    cursor_index = e;
-                                    selection_anchor = None;
-                                } else {
-                                    if is_shift_down && selection_anchor.is_none() {
-                                        selection_anchor = Some(cursor_index);
-                                    }
-                                    if is_ctrl_down || is_alt_down {
-                                        cursor_index = find_next_word_boundary(&self.buffer, cursor_index);
-                                    } else if cursor_index < self.buffer.len() {
-                                        let mut chars = self.buffer[cursor_index..].chars();
-                                        if let Some(c) = chars.next() {
-                                            cursor_index += c.len_utf8();
-                                        }
-                                    }
-                                    if !is_shift_down {
-                                        selection_anchor = None;
-                                    }
-                                }
-                                self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
-                                self.ui.needs_redraw = true;
-                                needs_auto_scroll = true;
-                            }
-                            winit::keyboard::KeyCode::Home => {
-                                if is_shift_down && selection_anchor.is_none() {
-                                    selection_anchor = Some(cursor_index);
-                                }
-                                cursor_index = 0;
                                 if !is_shift_down {
                                     selection_anchor = None;
                                 }
-                                self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
-                                self.ui.needs_redraw = true;
-                                needs_auto_scroll = true;
                             }
-                            winit::keyboard::KeyCode::End => {
-                                if is_shift_down && selection_anchor.is_none() {
-                                    selection_anchor = Some(cursor_index);
-                                }
-                                cursor_index = self.buffer.len();
-                                if !is_shift_down {
-                                    selection_anchor = None;
-                                }
-                                self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
-                                self.ui.needs_redraw = true;
-                                needs_auto_scroll = true;
-                            }
-                            winit::keyboard::KeyCode::Enter | winit::keyboard::KeyCode::NumpadEnter => {
-                                submitted = true;
-                                self.ui.focused_id = None;
-                                self.ui.hide_soft_keyboard();
-                                self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Submit);
-                            }
-                            winit::keyboard::KeyCode::Escape => {
-                                self.ui.focused_id = None;
-                                self.ui.hide_soft_keyboard();
-                                self.ui.consume_back();
-                            }
-                            _ => {}
+                            self.ui
+                                .interaction_state
+                                .insert(self.id, self.ui.elapsed_time);
+                            self.ui.needs_redraw = true;
+                            needs_auto_scroll = true;
                         }
-                    }
+                        winit::keyboard::KeyCode::Home => {
+                            if is_shift_down && selection_anchor.is_none() {
+                                selection_anchor = Some(cursor_index);
+                            }
+                            cursor_index = 0;
+                            if !is_shift_down {
+                                selection_anchor = None;
+                            }
+                            self.ui
+                                .interaction_state
+                                .insert(self.id, self.ui.elapsed_time);
+                            self.ui.needs_redraw = true;
+                            needs_auto_scroll = true;
+                        }
+                        winit::keyboard::KeyCode::End => {
+                            if is_shift_down && selection_anchor.is_none() {
+                                selection_anchor = Some(cursor_index);
+                            }
+                            cursor_index = self.buffer.len();
+                            if !is_shift_down {
+                                selection_anchor = None;
+                            }
+                            self.ui
+                                .interaction_state
+                                .insert(self.id, self.ui.elapsed_time);
+                            self.ui.needs_redraw = true;
+                            needs_auto_scroll = true;
+                        }
+                        winit::keyboard::KeyCode::Enter | winit::keyboard::KeyCode::NumpadEnter => {
+                            submitted = true;
+                            self.ui.focused_id = None;
+                            self.ui.hide_soft_keyboard();
+                            self.ui
+                                .dispatch_event(self.id, crate::ui::WidgetEvent::Submit);
+                        }
+                        winit::keyboard::KeyCode::Escape => {
+                            self.ui.focused_id = None;
+                            self.ui.hide_soft_keyboard();
+                            self.ui.consume_back();
+                        }
+                        _ => {}
+                    },
                     PlatformEvent::MouseWheel { delta_x, delta_y } if is_hovered => {
                         let _id = self.id;
-                        let (mut sx, sy) = *self.ui.scroll_state.get(&self.id).unwrap_or(&(0.0, 0.0));
-                        let effect = if delta_x.abs() < 0.001 { *delta_y } else { *delta_x };
+                        let (mut sx, sy) =
+                            *self.ui.scroll_state.get(&self.id).unwrap_or(&(0.0, 0.0));
+                        let effect = if delta_x.abs() < 0.001 {
+                            *delta_y
+                        } else {
+                            *delta_x
+                        };
                         sx -= effect * 30.0;
                         self.ui.scroll_state.insert(self.id, (sx, sy));
                     }
                     _ => {}
                 }
             }
-            
+
             let click_id = Id::from_u64(self.id.raw() ^ 0x00C7_1C40);
             let drag_id = Id::from_u64(self.id.raw() ^ 0x00D7_A600);
 
@@ -852,7 +995,8 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                 self.ui.focused_id = Some(self.id);
                 self.ui.show_soft_keyboard();
                 needs_auto_scroll = true;
-                self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Click);
+                self.ui
+                    .dispatch_event(self.id, crate::ui::WidgetEvent::Click);
 
                 let hit_pos = if let Some(sb) = &shaped_buffer {
                     if rel_x <= 0.0 {
@@ -867,8 +1011,17 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                             let dist = (center_x - rel_x).abs();
                             if dist < best_dist {
                                 best_dist = dist;
-                                let char_len = self.buffer.get(g.cluster..).and_then(|s| s.chars().next()).map(|c| c.len_utf8()).unwrap_or(0);
-                                best_idx = Some(if rel_x < center_x { g.cluster } else { (g.cluster + char_len).min(self.buffer.len()) });
+                                let char_len = self
+                                    .buffer
+                                    .get(g.cluster..)
+                                    .and_then(|s| s.chars().next())
+                                    .map(|c| c.len_utf8())
+                                    .unwrap_or(0);
+                                best_idx = Some(if rel_x < center_x {
+                                    g.cluster
+                                } else {
+                                    (g.cluster + char_len).min(self.buffer.len())
+                                });
                             }
                         }
                         best_idx.unwrap_or(self.buffer.len())
@@ -877,7 +1030,12 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                     self.buffer.len()
                 };
 
-                let last_click_time = self.ui.interaction_state.get(&click_id).copied().unwrap_or(0.0);
+                let last_click_time = self
+                    .ui
+                    .interaction_state
+                    .get(&click_id)
+                    .copied()
+                    .unwrap_or(0.0);
                 if self.ui.elapsed_time - last_click_time < 0.35 {
                     let (w_start, w_end) = find_word_bounds(&self.buffer, hit_pos);
                     if w_start < w_end {
@@ -894,8 +1052,12 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                     self.ui.interaction_state.insert(drag_id, 1.0);
                 }
 
-                self.ui.interaction_state.insert(click_id, self.ui.elapsed_time);
-                self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
+                self.ui
+                    .interaction_state
+                    .insert(click_id, self.ui.elapsed_time);
+                self.ui
+                    .interaction_state
+                    .insert(self.id, self.ui.elapsed_time);
                 self.ui.needs_redraw = true;
             } else if self.ui.mouse_down && is_focused {
                 if let Some(&drag_mode) = self.ui.interaction_state.get(&drag_id) {
@@ -912,8 +1074,17 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                                 let dist = (center_x - rel_x).abs();
                                 if dist < best_dist {
                                     best_dist = dist;
-                                    let char_len = self.buffer.get(g.cluster..).and_then(|s| s.chars().next()).map(|c| c.len_utf8()).unwrap_or(0);
-                                    best_idx = Some(if rel_x < center_x { g.cluster } else { (g.cluster + char_len).min(self.buffer.len()) });
+                                    let char_len = self
+                                        .buffer
+                                        .get(g.cluster..)
+                                        .and_then(|s| s.chars().next())
+                                        .map(|c| c.len_utf8())
+                                        .unwrap_or(0);
+                                    best_idx = Some(if rel_x < center_x {
+                                        g.cluster
+                                    } else {
+                                        (g.cluster + char_len).min(self.buffer.len())
+                                    });
                                 }
                             }
                             best_idx.unwrap_or(self.buffer.len())
@@ -934,7 +1105,9 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                         cursor_index = hit_pos;
                     }
 
-                    self.ui.interaction_state.insert(self.id, self.ui.elapsed_time);
+                    self.ui
+                        .interaction_state
+                        .insert(self.id, self.ui.elapsed_time);
                     self.ui.needs_redraw = true;
                 }
             } else {
@@ -952,7 +1125,7 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                 self.ui.hide_soft_keyboard();
                 is_focused = false;
             }
-            
+
             if let Some(anchor) = selection_anchor {
                 self.ui.cursor_state.insert(sel_anchor_id, anchor);
             } else {
@@ -962,13 +1135,18 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
             self.ui.cursor_state.insert(self.id, cursor_index);
 
             if changed {
-                self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Change(crate::ui::EventValue::String(self.buffer.clone())));
+                self.ui.dispatch_event(
+                    self.id,
+                    crate::ui::WidgetEvent::Change(crate::ui::EventValue::String(
+                        self.buffer.clone(),
+                    )),
+                );
             }
         }
 
         // --- 3. Re-Measure if content changed ---
         if changed {
-             if let Some(fs) = self.ui.font_system.as_ref() {
+            if let Some(fs) = self.ui.font_system.as_ref() {
                 let mut adapter = CosmicFontProvider::new_with_system(fs.clone());
                 adapter.set_layout_size(1000000.0, 10000.0);
                 let mut options = TextOptions::new()
@@ -989,10 +1167,19 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                 let (cw, _ch) = buffer.content_size();
                 w_text_raw = cw;
                 shaped_buffer = Some(buffer);
-                
+
                 // Re-calculate boxes
                 let min_w = self.style.min_width.unwrap_or(0.0);
-                w_box = if self.style.fill_x { max_available_w } else { self.style.width.unwrap_or_else(|| (w_text_raw + self.style.padding.horizontal()).min(max_available_w)).max(min_w) };
+                w_box = if self.style.fill_x {
+                    max_available_w
+                } else {
+                    self.style
+                        .width
+                        .unwrap_or_else(|| {
+                            (w_text_raw + self.style.padding.horizontal()).min(max_available_w)
+                        })
+                        .max(min_w)
+                };
                 w_view = (w_box - self.style.padding.horizontal()).max(0.0);
                 start_offset_x = calc_offset(w_box, w_text_raw, self.text_align);
             }
@@ -1000,20 +1187,37 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
 
         // --- 4. Scroll & Auto-Scroll Calculation ---
         let scroll_state_id = self.id;
-        let (mut scroll_x, scroll_y) = *self.ui.scroll_state.get(&scroll_state_id).unwrap_or(&(0.0, 0.0));
+        let (mut scroll_x, scroll_y) = *self
+            .ui
+            .scroll_state
+            .get(&scroll_state_id)
+            .unwrap_or(&(0.0, 0.0));
         let max_scroll = (w_text_raw - w_view).max(0.0f32);
 
         let scroll_bar_h = 4.0;
         let scroll_bar_y = self.y + h_box - scroll_bar_h - 2.0;
-        let thumb_w = if w_text_raw > w_view { (w_view / w_text_raw) * w_view } else { w_view };
+        let thumb_w = if w_text_raw > w_view {
+            (w_view / w_text_raw) * w_view
+        } else {
+            w_view
+        };
         let thumb_w = thumb_w.max(20.0);
-        let scroll_percent = if max_scroll > 0.0 { scroll_x / max_scroll } else { 0.0 };
+        let scroll_percent = if max_scroll > 0.0 {
+            scroll_x / max_scroll
+        } else {
+            0.0
+        };
         let track_width = (w_view - thumb_w).max(0.0);
         let thumb_x = self.x + self.style.padding.left + scroll_percent * track_width;
 
         let actual_thumb_x = actual_x + self.style.padding.left + scroll_percent * track_width;
         let actual_scroll_bar_y = actual_y + h_box - scroll_bar_h - 2.0;
-        let is_over_thumb = self.ui.mouse_in_rect(actual_thumb_x, actual_scroll_bar_y - 2.0, thumb_w, scroll_bar_h + 4.0);
+        let is_over_thumb = self.ui.mouse_in_rect(
+            actual_thumb_x,
+            actual_scroll_bar_y - 2.0,
+            thumb_w,
+            scroll_bar_h + 4.0,
+        );
 
         // Handle dragging
         if let Some(drag) = self.ui.active_drag {
@@ -1025,7 +1229,7 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                 }
             }
         }
-        
+
         if self.ui.clicked && is_over_thumb {
             self.ui.active_drag = Some(ScrollDrag {
                 id: scroll_state_id,
@@ -1035,7 +1239,11 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
         }
 
         // Auto-scroll logic (Now uses FRESH buffer)
-        let is_dragging_this = self.ui.active_drag.map(|d| d.id == scroll_state_id).unwrap_or(false);
+        let is_dragging_this = self
+            .ui
+            .active_drag
+            .map(|d| d.id == scroll_state_id)
+            .unwrap_or(false);
         if is_focused && !is_dragging_this && needs_auto_scroll {
             if let Some(sb) = &shaped_buffer {
                 let mut clx = 0.0;
@@ -1048,7 +1256,11 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                     }
                 }
                 if !found && cursor_index == self.buffer.len() {
-                    clx = sb.glyphs().last().map(|g: &ShapedGlyph| g.x + g.width).unwrap_or(0.0);
+                    clx = sb
+                        .glyphs()
+                        .last()
+                        .map(|g: &ShapedGlyph| g.x + g.width)
+                        .unwrap_or(0.0);
                 }
 
                 let cursor_x_v = clx;
@@ -1061,13 +1273,16 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
         }
 
         scroll_x = scroll_x.clamp(0.0, max_scroll);
-        self.ui.scroll_state.insert(scroll_state_id, (scroll_x, scroll_y));
+        self.ui
+            .scroll_state
+            .insert(scroll_state_id, (scroll_x, scroll_y));
 
         // --- 4. Render Background & Border ---
         let start_draw = self.ui.draws.len();
         use crate::ui::RectDraw;
         let effective_border_w = if is_focused {
-            self.focus_border_width.unwrap_or_else(|| self.style.border_width().max(1.0))
+            self.focus_border_width
+                .unwrap_or_else(|| self.style.border_width().max(1.0))
         } else {
             self.style.border_width()
         };
@@ -1092,7 +1307,11 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
 
         // --- 5. Render Text ---
         let (text_to_draw, draw_color) = if self.buffer.is_empty() && self.placeholder.is_some() {
-            (self.placeholder.as_deref().unwrap_or(""), self.placeholder_color.unwrap_or(self.text_style.color.with_alpha(0.4)))
+            (
+                self.placeholder.as_deref().unwrap_or(""),
+                self.placeholder_color
+                    .unwrap_or(self.text_style.color.with_alpha(0.4)),
+            )
         } else {
             (self.buffer.as_str(), self.text_style.color)
         };
@@ -1103,7 +1322,10 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
         let mut text_builder = TextBuilder::new(self.ui, text_to_draw)
             .color(draw_color)
             .wrap(zenthra_text::prelude::TextWrap::None)
-            .pos(self.x + self.style.padding.left + start_offset_x - scroll_x, self.y + self.style.padding.top)
+            .pos(
+                self.x + self.style.padding.left + start_offset_x - scroll_x,
+                self.y + self.style.padding.top,
+            )
             .clip_rect(self.x, self.y, w_box, h_box);
         text_builder.text_style = clean_text_style;
         text_builder.text_style.color = draw_color;
@@ -1115,7 +1337,8 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
         let (_, _, final_sb, _) = text_builder.draw_and_measure();
 
         // --- 5b. Render Selection Highlight ---
-        let (sel_start, sel_end, has_selection) = get_selection_bounds(selection_anchor, cursor_index, self.buffer.len());
+        let (sel_start, sel_end, has_selection) =
+            get_selection_bounds(selection_anchor, cursor_index, self.buffer.len());
         if is_focused && has_selection && !self.buffer.is_empty() {
             if let Some(sb) = &final_sb {
                 let mut min_x: Option<f32> = None;
@@ -1130,24 +1353,28 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                     let sel_x = self.x + self.style.padding.left + start_offset_x + x0 - scroll_x;
                     let sel_y = self.y + self.style.padding.top;
                     let sel_w = (x1 - x0).max(2.0);
-                    let sel_color = self.selection_color.unwrap_or(Color::rgba(0.2, 0.5, 0.9, 0.35));
-                    self.ui.draws.push(DrawCommand::OverlayRect(OverlayRectDraw {
-                        x: sel_x,
-                        y: sel_y,
-                        width: sel_w,
-                        height: self.text_style.font_size * self.text_style.line_height,
-                        color: sel_color,
-                        clip: [self.x, self.y, w_box, h_box],
-                    }));
+                    let sel_color = self
+                        .selection_color
+                        .unwrap_or(Color::rgba(0.2, 0.5, 0.9, 0.35));
+                    self.ui
+                        .draws
+                        .push(DrawCommand::OverlayRect(OverlayRectDraw {
+                            x: sel_x,
+                            y: sel_y,
+                            width: sel_w,
+                            height: self.text_style.font_size * self.text_style.line_height,
+                            color: sel_color,
+                            clip: [self.x, self.y, w_box, h_box],
+                        }));
                 }
             }
         }
-        
+
         // --- 6. Cursor Rendering ---
         if is_focused {
             let font_size = self.text_style.font_size;
             let lh = self.text_style.line_height;
-            let cursor_height = font_size * lh; 
+            let cursor_height = font_size * lh;
 
             if let Some(sb) = final_sb {
                 let mut lx = 0.0;
@@ -1162,62 +1389,87 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                     }
 
                     if !found && cursor_index == self.buffer.len() {
-                        lx = sb.glyphs().last().map(|g: &ShapedGlyph| g.x + g.width).unwrap_or(0.0);
+                        lx = sb
+                            .glyphs()
+                            .last()
+                            .map(|g: &ShapedGlyph| g.x + g.width)
+                            .unwrap_or(0.0);
                     }
                 }
 
                 let cx = lx + self.x + self.style.padding.left + start_offset_x - scroll_x;
                 let cy = self.y + self.style.padding.top;
-                
+
                 // Smart Blink: Solid while typing, blink when idle
                 let last_activity = *self.ui.interaction_state.get(&self.id).unwrap_or(&0.0);
                 let time_since_activity = self.ui.elapsed_time - last_activity;
-                
+
                 let is_blink_visible = if time_since_activity < 0.5 {
                     true // Solid during and just after activity
                 } else {
-                    // Start blinking after 500ms of idle. 
+                    // Start blinking after 500ms of idle.
                     // Offset by last_activity so the cycle always starts "ON" when you stop.
                     (self.ui.elapsed_time - last_activity).fract() < 0.5
                 };
 
                 if is_blink_visible {
-                    self.ui.draws.push(DrawCommand::OverlayRect(OverlayRectDraw {
-                        x: cx,
-                        y: cy,
-                        width: 2.0,
-                        height: cursor_height,
-                        color: self.cursor_color.unwrap_or(self.text_style.color),
-                        clip: [self.x, self.y, w_box, h_box],
-                    }));
+                    self.ui
+                        .draws
+                        .push(DrawCommand::OverlayRect(OverlayRectDraw {
+                            x: cx,
+                            y: cy,
+                            width: 2.0,
+                            height: cursor_height,
+                            color: self.cursor_color.unwrap_or(self.text_style.color),
+                            clip: [self.x, self.y, w_box, h_box],
+                        }));
                 }
             }
         }
 
         // --- 7. Render Horizontal Scroll Bar ---
         if self.scrollable && w_text_raw > w_view {
-            let is_dragging = self.ui.active_drag.map(|d| d.id == scroll_state_id).unwrap_or(false);
-            
-            self.ui.draws.push(DrawCommand::OverlayRect(OverlayRectDraw {
-                x: thumb_x,
-                y: scroll_bar_y,
-                width: thumb_w,
-                height: scroll_bar_h,
-                color: if is_dragging { Color::rgba(1.0, 1.0, 1.0, 0.8) } else { Color::rgba(1.0, 1.0, 1.0, 0.4) },
-                clip: [self.x, self.y, w_box, h_box],
-            }));
+            let is_dragging = self
+                .ui
+                .active_drag
+                .map(|d| d.id == scroll_state_id)
+                .unwrap_or(false);
+
+            self.ui
+                .draws
+                .push(DrawCommand::OverlayRect(OverlayRectDraw {
+                    x: thumb_x,
+                    y: scroll_bar_y,
+                    width: thumb_w,
+                    height: scroll_bar_h,
+                    color: if is_dragging {
+                        Color::rgba(1.0, 1.0, 1.0, 0.8)
+                    } else {
+                        Color::rgba(1.0, 1.0, 1.0, 0.4)
+                    },
+                    clip: [self.x, self.y, w_box, h_box],
+                }));
         }
 
         // --- 8. Semantic Registration ---
         self.ui.register_semantic(
-            SemanticNode::new(self.id, Role::TextInput, Rect::new(self.x, self.y, w_box, h_box))
-                .with_label(self.buffer.clone())
-                .with_focus(is_focused)
+            SemanticNode::new(
+                self.id,
+                Role::TextInput,
+                Rect::new(self.x, self.y, w_box, h_box),
+            )
+            .with_label(self.buffer.clone())
+            .with_focus(is_focused),
         );
 
         // --- 9. Advance UI ---
-        self.ui.record_layout(self.id, Rect::new(self.x, self.y, w_box, h_box));
-        self.ui.advance(w_box + self.style.margin.horizontal(), h_box + self.style.margin.vertical(), start_draw);
+        self.ui
+            .record_layout(self.id, Rect::new(self.x, self.y, w_box, h_box));
+        self.ui.advance(
+            w_box + self.style.margin.horizontal(),
+            h_box + self.style.margin.vertical(),
+            start_draw,
+        );
 
         if self.render_mode.is_some() {
             self.ui.render_mode_stack.pop();
@@ -1235,9 +1487,9 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-    use zenthra_core::{Id, Color};
     use crate::ui::Ui;
+    use std::collections::HashMap;
+    use zenthra_core::{Color, Id};
 
     #[test]
     fn test_input_styling_and_focus_border() {
@@ -1263,13 +1515,28 @@ mod tests {
         // Case 1: bg(None), border(None), focus_border(...) when NOT focused
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -1291,13 +1558,28 @@ mod tests {
         // Case 2: Same input when FOCUSED -> focus border must render!
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), Some(expected_id),
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                Some(expected_id),
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -1312,7 +1594,10 @@ mod tests {
             if let crate::ui::DrawCommand::Rect(rd) = &ui.draws[0] {
                 assert_eq!(rd.instance.color, Color::TRANSPARENT.to_array());
                 assert_eq!(rd.instance.border_width, 1.5);
-                assert_eq!(rd.instance.border_color, Color::rgb(0.35, 0.58, 0.98).to_array());
+                assert_eq!(
+                    rd.instance.border_color,
+                    Color::rgb(0.35, 0.58, 0.98).to_array()
+                );
             } else {
                 panic!("Expected RectDraw for focused input at draws[0]");
             }
@@ -1321,13 +1606,28 @@ mod tests {
         // Case 3: Explicit focus_border(None) when FOCUSED -> no focus border!
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), Some(expected_id),
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                Some(expected_id),
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -1348,30 +1648,55 @@ mod tests {
         // Case 4: Unified IntoBorder 3-tuple and typography on Input
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
-            let inp = ui.input_with_id(&mut text, "unified_input")
+            let inp = ui
+                .input_with_id(&mut text, "unified_input")
                 .border((Color::GREEN, 2.0, zenthra_core::BorderAlignment::Outside))
                 .focus_border((Color::CYAN, 3.0))
                 .size(16.0)
                 .color(Color::YELLOW)
                 .font_weight(500);
 
-            assert_eq!(inp.style.border, zenthra_core::Border::Solid(Color::GREEN, 2.0));
-            assert_eq!(inp.style.border_alignment, zenthra_core::BorderAlignment::Outside);
+            assert_eq!(
+                inp.style.border,
+                zenthra_core::Border::Solid(Color::GREEN, 2.0)
+            );
+            assert_eq!(
+                inp.style.border_alignment,
+                zenthra_core::BorderAlignment::Outside
+            );
             assert_eq!(inp.focus_border_color, Some(Color::CYAN));
             assert_eq!(inp.focus_border_width, Some(3.0));
             assert_eq!(inp.text_style.font_size, 16.0);
             assert_eq!(inp.text_style.color, Color::YELLOW);
-            assert_eq!(inp.text_style.font_weight, zenthra_text::prelude::FontWeight::Medium);
+            assert_eq!(
+                inp.text_style.font_weight,
+                zenthra_text::prelude::FontWeight::Medium
+            );
         }
     }
 }

@@ -1,11 +1,11 @@
-use std::sync::{Arc, Mutex};
-use zenthra_text::prelude::*;
 use crate::container::{ContainerBuilder, Direction};
 use crate::lazy_container::LazyContainerBuilder;
 use crate::text::{CursorIcon, TextBuilder};
-use zenthra_core::{Color, Id, SemanticNode, Rect};
+use std::sync::{Arc, Mutex};
+use zenthra_core::{Color, Id, Rect, SemanticNode};
+use zenthra_platform::event::{KeyCode, PlatformEvent};
 use zenthra_render::RectInstance;
-use zenthra_platform::event::{PlatformEvent, KeyCode};
+use zenthra_text::prelude::*;
 
 pub struct TextDraw {
     pub text: String,
@@ -41,9 +41,9 @@ pub struct ImageDraw {
 /// before drawing the tinted/bordered rect on top.
 pub struct BackdropBlurDraw {
     /// Position and size in logical pixels
-    pub x:      f32,
-    pub y:      f32,
-    pub width:  f32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
     pub height: f32,
     /// Per-corner radius: [top-left, top-right, bottom-right, bottom-left]
     pub radius: [f32; 4],
@@ -51,7 +51,7 @@ pub struct BackdropBlurDraw {
     pub blur_radius: f32,
     /// Clipping rect [x, y, w, h] in logical pixels
     pub clip_rect: [f32; 4],
-    
+
     // CSS-like backdrop filters:
     pub brightness: f32,
     pub saturation: f32,
@@ -61,9 +61,9 @@ pub struct BackdropBlurDraw {
 }
 
 pub struct CustomPostProcessDraw {
-    pub x:      f32,
-    pub y:      f32,
-    pub width:  f32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
     pub height: f32,
     pub radius: [f32; 4],
     pub blur_radius: f32,
@@ -168,7 +168,64 @@ pub struct Ui<'a> {
     pub current_z_index: f32,
 }
 
+static SYSTEM_CLIPBOARD_GET: std::sync::OnceLock<fn() -> Option<String>> = std::sync::OnceLock::new();
+static SYSTEM_CLIPBOARD_SET: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+
+/// Register platform system clipboard hooks (used on Android to bridge `ClipboardManager` via JNI).
+pub fn register_system_clipboard_hooks(get: fn() -> Option<String>, set: fn(&str)) {
+    let _ = SYSTEM_CLIPBOARD_GET.set(get);
+    let _ = SYSTEM_CLIPBOARD_SET.set(set);
+}
+
+pub fn read_from_system_clipboard() -> Option<String> {
+    if let Some(getter) = SYSTEM_CLIPBOARD_GET.get() {
+        return getter();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            if let Ok(output) = std::process::Command::new("wl-paste")
+                .args(["--type", "text/plain;charset=utf-8", "-n"])
+                .output()
+            {
+                if output.status.success() {
+                    if let Ok(s) = String::from_utf8(output.stdout) {
+                        if !s.is_empty() {
+                            return Some(s);
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(output) = std::process::Command::new("xclip")
+            .args(["-selection", "clipboard", "-o"])
+            .output()
+        {
+            if output.status.success() {
+                if let Ok(s) = String::from_utf8(output.stdout) {
+                    if !s.is_empty() {
+                        return Some(s);
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    if let Ok(mut cb) = arboard::Clipboard::new() {
+        if let Ok(text) = cb.get_text() {
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
 pub fn copy_to_system_clipboard(_text: &str) {
+    if let Some(setter) = SYSTEM_CLIPBOARD_SET.get() {
+        setter(_text);
+        return;
+    }
     #[cfg(target_os = "linux")]
     {
         if std::env::var_os("WAYLAND_DISPLAY").is_some() {
@@ -260,19 +317,27 @@ impl<'a> Ui<'a> {
             _ => false,
         });
 
-        let safe_area_insets = events.iter().find_map(|e| match e {
-            PlatformEvent::InsetsChanged { top, right, bottom, left } => Some((*top, *right, *bottom, *left)),
-            _ => None,
-        }).unwrap_or_else(|| {
-            #[cfg(target_os = "android")]
-            {
-                (48.0, 0.0, 28.0, 0.0)
-            }
-            #[cfg(not(target_os = "android"))]
-            {
-                (0.0, 0.0, 0.0, 0.0)
-            }
-        });
+        let safe_area_insets = events
+            .iter()
+            .find_map(|e| match e {
+                PlatformEvent::InsetsChanged {
+                    top,
+                    right,
+                    bottom,
+                    left,
+                } => Some((*top, *right, *bottom, *left)),
+                _ => None,
+            })
+            .unwrap_or_else(|| {
+                #[cfg(target_os = "android")]
+                {
+                    (48.0, 0.0, 28.0, 0.0)
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    (0.0, 0.0, 0.0, 0.0)
+                }
+            });
 
         Self {
             width: width as f32,
@@ -363,10 +428,13 @@ impl<'a> Ui<'a> {
     where
         F: FnMut(&mut EventContext, &WidgetEvent) + 'a,
     {
-        self.event_listeners.entry(id).or_default().push(EventHandler {
-            phase,
-            callback: Box::new(callback),
-        });
+        self.event_listeners
+            .entry(id)
+            .or_default()
+            .push(EventHandler {
+                phase,
+                callback: Box::new(callback),
+            });
     }
 
     pub fn dispatch_event(&mut self, target_id: Id, event: WidgetEvent) {
@@ -459,13 +527,19 @@ impl<'a> Ui<'a> {
         let id_count = self.id_counter.saturating_sub(id.raw());
 
         self.next_layout_cache.insert(id, (rect, id_count));
-        let screen_rect = Rect::new(rect.origin.x + self.offset_x, rect.origin.y + self.offset_y, rect.size.width, rect.size.height);
+        let screen_rect = Rect::new(
+            rect.origin.x + self.offset_x,
+            rect.origin.y + self.offset_y,
+            rect.size.width,
+            rect.size.height,
+        );
         self.next_screen_layout_cache.insert(id, screen_rect);
         if let Some(win_id) = self.current_window_id {
             self.next_widget_window_map.insert(id, win_id);
         }
         if self.current_z_index > 0.0 {
-            self.interaction_state.insert(z_key(id), self.current_z_index);
+            self.interaction_state
+                .insert(z_key(id), self.current_z_index);
         } else {
             self.interaction_state.remove(&z_key(id));
         }
@@ -503,9 +577,16 @@ impl<'a> Ui<'a> {
             gradient_params: [0.0, 0.0, 0.5, 0.5],
             gradient_stops: [0.0, 0.333, 0.667, 1.0],
         };
-        self.overlays.push(DrawCommand::Rect(RectDraw { instance: rect_inst }));
+        self.overlays.push(DrawCommand::Rect(RectDraw {
+            instance: rect_inst,
+        }));
 
-        let mut text_opts = zenthra_text::prelude::TextStyle::new().to_options(mx + pad_x, my + pad_y, self.scale_factor, self.font_scale);
+        let mut text_opts = zenthra_text::prelude::TextStyle::new().to_options(
+            mx + pad_x,
+            my + pad_y,
+            self.scale_factor,
+            self.font_scale,
+        );
         text_opts.font_size = font_size;
         text_opts.color = Color::rgb(0.90, 0.92, 0.96);
         self.overlays.push(DrawCommand::Text(TextDraw {
@@ -572,12 +653,15 @@ impl<'a> Ui<'a> {
     }
 
     pub fn is_occluded(&self, id: Id, x: f32, y: f32) -> bool {
-        let our_win_id = self.widget_window_map.get(&id)
+        let our_win_id = self
+            .widget_window_map
+            .get(&id)
             .or_else(|| self.next_widget_window_map.get(&id))
             .copied()
             .or(self.current_window_id)
             .unwrap_or(id);
-        let our_z = self.interaction_state
+        let our_z = self
+            .interaction_state
             .get(&z_key(id))
             .or_else(|| self.interaction_state.get(&z_key(our_win_id)))
             .copied()
@@ -593,11 +677,26 @@ impl<'a> Ui<'a> {
                     || our_win_id == modal_id
                     || self.active_overlay_stack.contains(&modal_id)
                     || self.current_window_id == Some(modal_id)
-                    || self.widget_window_map.get(&id).map(|&w| w == modal_id).unwrap_or(false)
-                    || self.next_widget_window_map.get(&id).map(|&w| w == modal_id).unwrap_or(false)
+                    || self
+                        .widget_window_map
+                        .get(&id)
+                        .map(|&w| w == modal_id)
+                        .unwrap_or(false)
+                    || self
+                        .next_widget_window_map
+                        .get(&id)
+                        .map(|&w| w == modal_id)
+                        .unwrap_or(false)
             } else {
-                self.interaction_state.get(&modal_key(our_win_id)).map(|&v| v > 0.5).unwrap_or(false)
-                    || self.interaction_state.get(&modal_key(id)).map(|&v| v > 0.5).unwrap_or(false)
+                self.interaction_state
+                    .get(&modal_key(our_win_id))
+                    .map(|&v| v > 0.5)
+                    .unwrap_or(false)
+                    || self
+                        .interaction_state
+                        .get(&modal_key(id))
+                        .map(|&v| v > 0.5)
+                        .unwrap_or(false)
             };
 
             if !is_our_modal {
@@ -611,8 +710,16 @@ impl<'a> Ui<'a> {
         let is_our_overlay = !self.active_overlay_stack.is_empty()
             || self.active_overlays.contains(&id)
             || self.active_overlays.contains(&our_win_id)
-            || self.interaction_state.get(&overlay_key(our_win_id)).map(|&v| v > 0.5).unwrap_or(false)
-            || self.interaction_state.get(&overlay_key(id)).map(|&v| v > 0.5).unwrap_or(false)
+            || self
+                .interaction_state
+                .get(&overlay_key(our_win_id))
+                .map(|&v| v > 0.5)
+                .unwrap_or(false)
+            || self
+                .interaction_state
+                .get(&overlay_key(id))
+                .map(|&v| v > 0.5)
+                .unwrap_or(false)
             || our_z >= 10.0;
 
         let check_occlusion = |other_id: Id, other_rect: &Rect| -> bool {
@@ -623,7 +730,9 @@ impl<'a> Ui<'a> {
                 return false;
             }
 
-            let other_win_id = self.widget_window_map.get(&other_id)
+            let other_win_id = self
+                .widget_window_map
+                .get(&other_id)
                 .or_else(|| self.next_widget_window_map.get(&other_id))
                 .copied()
                 .unwrap_or(other_id);
@@ -633,18 +742,23 @@ impl<'a> Ui<'a> {
             }
 
             // Hit test: does other_rect contain (x, y)?
-            let hit = x >= other_rect.origin.x && x <= other_rect.origin.x + other_rect.size.width
-                && y >= other_rect.origin.y && y <= other_rect.origin.y + other_rect.size.height;
+            let hit = x >= other_rect.origin.x
+                && x <= other_rect.origin.x + other_rect.size.width
+                && y >= other_rect.origin.y
+                && y <= other_rect.origin.y + other_rect.size.height;
             if !hit {
                 return false;
             }
 
-            let other_z = self.interaction_state
+            let other_z = self
+                .interaction_state
                 .get(&z_key(other_id))
                 .or_else(|| self.interaction_state.get(&z_key(other_win_id)))
                 .copied()
                 .unwrap_or_else(|| {
-                    if self.active_overlays.contains(&other_id) || self.active_overlays.contains(&other_win_id) {
+                    if self.active_overlays.contains(&other_id)
+                        || self.active_overlays.contains(&other_win_id)
+                    {
                         10.0
                     } else {
                         0.0
@@ -653,8 +767,16 @@ impl<'a> Ui<'a> {
 
             let is_other_overlay = self.active_overlays.contains(&other_id)
                 || self.active_overlays.contains(&other_win_id)
-                || self.interaction_state.get(&overlay_key(other_id)).map(|&v| v > 0.5).unwrap_or(false)
-                || self.interaction_state.get(&overlay_key(other_win_id)).map(|&v| v > 0.5).unwrap_or(false)
+                || self
+                    .interaction_state
+                    .get(&overlay_key(other_id))
+                    .map(|&v| v > 0.5)
+                    .unwrap_or(false)
+                || self
+                    .interaction_state
+                    .get(&overlay_key(other_win_id))
+                    .map(|&v| v > 0.5)
+                    .unwrap_or(false)
                 || other_z >= 10.0;
 
             // Rule 1: Strictly higher z-index always occludes
@@ -669,12 +791,27 @@ impl<'a> Ui<'a> {
 
             // Rule 3: Equal z-index between overlays: check declaration/rendering order
             if is_other_overlay && is_our_overlay && (other_z - our_z).abs() < 0.001 {
-                let our_overlay_id = self.active_overlay_stack.last().copied()
-                    .or_else(|| if self.active_overlays.contains(&id) { Some(id) } else { Some(our_win_id) })
+                let our_overlay_id = self
+                    .active_overlay_stack
+                    .last()
+                    .copied()
+                    .or_else(|| {
+                        if self.active_overlays.contains(&id) {
+                            Some(id)
+                        } else {
+                            Some(our_win_id)
+                        }
+                    })
                     .unwrap_or(our_win_id);
 
-                let our_pos = self.active_overlays.iter().rposition(|&oid| oid == our_overlay_id);
-                let other_pos = self.active_overlays.iter().rposition(|&oid| oid == other_id || oid == other_win_id);
+                let our_pos = self
+                    .active_overlays
+                    .iter()
+                    .rposition(|&oid| oid == our_overlay_id);
+                let other_pos = self
+                    .active_overlays
+                    .iter()
+                    .rposition(|&oid| oid == other_id || oid == other_win_id);
 
                 if let (Some(our_idx), Some(other_idx)) = (our_pos, other_pos) {
                     if other_idx > our_idx {
@@ -711,19 +848,42 @@ impl<'a> Ui<'a> {
         if self.modal_active || self.has_active_modal() {
             return true;
         }
-        for (&oid, rect) in self.screen_layout_cache.iter().chain(self.next_screen_layout_cache.iter()) {
-            let win_id = self.widget_window_map.get(&oid).or_else(|| self.next_widget_window_map.get(&oid)).copied().unwrap_or(oid);
-            let z = self.interaction_state.get(&z_key(oid))
+        for (&oid, rect) in self
+            .screen_layout_cache
+            .iter()
+            .chain(self.next_screen_layout_cache.iter())
+        {
+            let win_id = self
+                .widget_window_map
+                .get(&oid)
+                .or_else(|| self.next_widget_window_map.get(&oid))
+                .copied()
+                .unwrap_or(oid);
+            let z = self
+                .interaction_state
+                .get(&z_key(oid))
                 .or_else(|| self.interaction_state.get(&z_key(win_id)))
                 .copied()
                 .unwrap_or(0.0);
             let is_ov = self.active_overlays.contains(&oid)
                 || self.active_overlays.contains(&win_id)
-                || self.interaction_state.get(&overlay_key(oid)).map(|&v| v > 0.5).unwrap_or(false)
-                || self.interaction_state.get(&overlay_key(win_id)).map(|&v| v > 0.5).unwrap_or(false)
+                || self
+                    .interaction_state
+                    .get(&overlay_key(oid))
+                    .map(|&v| v > 0.5)
+                    .unwrap_or(false)
+                || self
+                    .interaction_state
+                    .get(&overlay_key(win_id))
+                    .map(|&v| v > 0.5)
+                    .unwrap_or(false)
                 || z >= 10.0;
-            if is_ov && x >= rect.origin.x && x <= rect.origin.x + rect.size.width
-                && y >= rect.origin.y && y <= rect.origin.y + rect.size.height {
+            if is_ov
+                && x >= rect.origin.x
+                && x <= rect.origin.x + rect.size.width
+                && y >= rect.origin.y
+                && y <= rect.origin.y + rect.size.height
+            {
                 return true;
             }
         }
@@ -740,7 +900,9 @@ impl<'a> Ui<'a> {
     pub fn can_interact(&self, id: Id) -> bool {
         // Modal check: if modal is active, widgets outside modal cannot interact
         if self.modal_active || self.has_active_modal() {
-            let our_win_id = self.widget_window_map.get(&id)
+            let our_win_id = self
+                .widget_window_map
+                .get(&id)
                 .or_else(|| self.next_widget_window_map.get(&id))
                 .copied()
                 .or(self.current_window_id)
@@ -750,11 +912,26 @@ impl<'a> Ui<'a> {
                     || our_win_id == modal_id
                     || self.active_overlay_stack.contains(&modal_id)
                     || self.current_window_id == Some(modal_id)
-                    || self.widget_window_map.get(&id).map(|&w| w == modal_id).unwrap_or(false)
-                    || self.next_widget_window_map.get(&id).map(|&w| w == modal_id).unwrap_or(false)
+                    || self
+                        .widget_window_map
+                        .get(&id)
+                        .map(|&w| w == modal_id)
+                        .unwrap_or(false)
+                    || self
+                        .next_widget_window_map
+                        .get(&id)
+                        .map(|&w| w == modal_id)
+                        .unwrap_or(false)
             } else {
-                self.interaction_state.get(&modal_key(our_win_id)).map(|&v| v > 0.5).unwrap_or(false)
-                    || self.interaction_state.get(&modal_key(id)).map(|&v| v > 0.5).unwrap_or(false)
+                self.interaction_state
+                    .get(&modal_key(our_win_id))
+                    .map(|&v| v > 0.5)
+                    .unwrap_or(false)
+                    || self
+                        .interaction_state
+                        .get(&modal_key(id))
+                        .map(|&v| v > 0.5)
+                        .unwrap_or(false)
             };
             if !is_our_modal {
                 return false;
@@ -762,7 +939,8 @@ impl<'a> Ui<'a> {
         }
 
         // Pointer occlusion check: if pointer is over an overlay, widgets not in overlay cannot interact
-        let is_in_overlay = !self.active_overlay_stack.is_empty() || self.active_overlays.contains(&id);
+        let is_in_overlay =
+            !self.active_overlay_stack.is_empty() || self.active_overlays.contains(&id);
         if !is_in_overlay && self.is_pointer_occluded() {
             return false;
         }
@@ -785,7 +963,11 @@ impl<'a> Ui<'a> {
                 let active_k = overlay_key(active_id);
                 let active_is_overlay = self.active_overlays.contains(&active_id)
                     || self.active_overlay_stack.contains(&active_id)
-                    || self.interaction_state.get(&active_k).map(|&v| v > 0.5).unwrap_or(false);
+                    || self
+                        .interaction_state
+                        .get(&active_k)
+                        .map(|&v| v > 0.5)
+                        .unwrap_or(false);
                 if !active_is_overlay {
                     return true;
                 }
@@ -826,7 +1008,14 @@ impl<'a> Ui<'a> {
         self.active_widget_id = None;
     }
 
-    pub fn is_hovered(&self, id: Id, fallback_x: f32, fallback_y: f32, fallback_w: f32, fallback_h: f32) -> bool {
+    pub fn is_hovered(
+        &self,
+        id: Id,
+        fallback_x: f32,
+        fallback_y: f32,
+        fallback_w: f32,
+        fallback_h: f32,
+    ) -> bool {
         // Pointer capture check: if another widget holds capture, this widget is NOT hovered.
         if let Some(active) = self.active_widget_id {
             if active != id {
@@ -843,22 +1032,42 @@ impl<'a> Ui<'a> {
         }
 
         let is_in = if let Some(screen_rect) = self.screen_layout_cache.get(&id) {
-            self.mouse_in_rect(screen_rect.origin.x, screen_rect.origin.y, screen_rect.size.width, screen_rect.size.height)
+            self.mouse_in_rect(
+                screen_rect.origin.x,
+                screen_rect.origin.y,
+                screen_rect.size.width,
+                screen_rect.size.height,
+            )
         } else if let Some((rect, _)) = self.get_recorded_layout(id) {
-            self.mouse_in_rect(rect.origin.x + self.offset_x, rect.origin.y + self.offset_y, rect.size.width, rect.size.height)
+            self.mouse_in_rect(
+                rect.origin.x + self.offset_x,
+                rect.origin.y + self.offset_y,
+                rect.size.width,
+                rect.size.height,
+            )
         } else if fallback_w > 0.0 && fallback_h > 0.0 {
             self.mouse_in_rect(fallback_x, fallback_y, fallback_w, fallback_h)
         } else {
             false
         };
-        let mouse_in_viewport = self.current_viewport.contains(zenthra_core::Point::new(self.mouse_x, self.mouse_y));
+        let mouse_in_viewport = self
+            .current_viewport
+            .contains(zenthra_core::Point::new(self.mouse_x, self.mouse_y));
         is_in && mouse_in_viewport && !self.is_occluded(id, self.mouse_x, self.mouse_y)
     }
 
     /// Hit-tests a widget with a minimum interactive touch target (e.g., 44dp or 48dp on mobile).
     /// If the widget's visual bounds are smaller than `min_size`, the hit box expands outward
     /// symmetrically so small checkboxes, toggles, and icon buttons are easy to tap with fingers.
-    pub fn is_hovered_min(&self, id: Id, fallback_x: f32, fallback_y: f32, fallback_w: f32, fallback_h: f32, min_size: f32) -> bool {
+    pub fn is_hovered_min(
+        &self,
+        id: Id,
+        fallback_x: f32,
+        fallback_y: f32,
+        fallback_w: f32,
+        fallback_h: f32,
+        min_size: f32,
+    ) -> bool {
         if let Some(active) = self.active_widget_id {
             if active != id {
                 return false;
@@ -874,26 +1083,47 @@ impl<'a> Ui<'a> {
         }
 
         let is_in = if let Some(screen_rect) = self.screen_layout_cache.get(&id) {
-            self.mouse_in_rect_min(screen_rect.origin.x, screen_rect.origin.y, screen_rect.size.width, screen_rect.size.height, min_size)
+            self.mouse_in_rect_min(
+                screen_rect.origin.x,
+                screen_rect.origin.y,
+                screen_rect.size.width,
+                screen_rect.size.height,
+                min_size,
+            )
         } else if let Some((rect, _)) = self.get_recorded_layout(id) {
-            self.mouse_in_rect_min(rect.origin.x + self.offset_x, rect.origin.y + self.offset_y, rect.size.width, rect.size.height, min_size)
+            self.mouse_in_rect_min(
+                rect.origin.x + self.offset_x,
+                rect.origin.y + self.offset_y,
+                rect.size.width,
+                rect.size.height,
+                min_size,
+            )
         } else if fallback_w > 0.0 && fallback_h > 0.0 {
             self.mouse_in_rect_min(fallback_x, fallback_y, fallback_w, fallback_h, min_size)
         } else {
             false
         };
-        let mouse_in_viewport = self.current_viewport.contains(zenthra_core::Point::new(self.mouse_x, self.mouse_y));
+        let mouse_in_viewport = self
+            .current_viewport
+            .contains(zenthra_core::Point::new(self.mouse_x, self.mouse_y));
         is_in && mouse_in_viewport && !self.is_occluded(id, self.mouse_x, self.mouse_y)
     }
 
     /// Returns true if the pointer is within a rect expanded to at least `min_size` along each axis.
     pub fn mouse_in_rect_min(&self, x: f32, y: f32, w: f32, h: f32, min_size: f32) -> bool {
-        let pad_x = if w < min_size { (min_size - w) * 0.5 } else { 0.0 };
-        let pad_y = if h < min_size { (min_size - h) * 0.5 } else { 0.0 };
+        let pad_x = if w < min_size {
+            (min_size - w) * 0.5
+        } else {
+            0.0
+        };
+        let pad_y = if h < min_size {
+            (min_size - h) * 0.5
+        } else {
+            0.0
+        };
         let mx = self.mouse_x;
         let my = self.mouse_y;
-        mx >= (x - pad_x) && mx <= (x + w + pad_x) &&
-        my >= (y - pad_y) && my <= (y + h + pad_y)
+        mx >= (x - pad_x) && mx <= (x + w + pad_x) && my >= (y - pad_y) && my <= (y + h + pad_y)
     }
 
     /// Returns true if Android back gesture / back button (or Escape key) was pressed this frame.
@@ -952,7 +1182,10 @@ impl<'a> Ui<'a> {
     }
 
     pub fn current_render_mode(&self) -> zenthra_core::RenderMode {
-        *self.render_mode_stack.last().unwrap_or(&zenthra_core::RenderMode::Static)
+        *self
+            .render_mode_stack
+            .last()
+            .unwrap_or(&zenthra_core::RenderMode::Static)
     }
 
     pub fn request_redraw(&mut self) {
@@ -960,19 +1193,23 @@ impl<'a> Ui<'a> {
     }
 
     pub fn minimize(&mut self) {
-        self.window_actions.push(zenthra_platform::app::WindowAction::Minimize);
+        self.window_actions
+            .push(zenthra_platform::app::WindowAction::Minimize);
     }
 
     pub fn maximize(&mut self) {
-        self.window_actions.push(zenthra_platform::app::WindowAction::Maximize);
+        self.window_actions
+            .push(zenthra_platform::app::WindowAction::Maximize);
     }
 
     pub fn close(&mut self) {
-        self.window_actions.push(zenthra_platform::app::WindowAction::Close);
+        self.window_actions
+            .push(zenthra_platform::app::WindowAction::Close);
     }
 
     pub fn drag(&mut self) {
-        self.window_actions.push(zenthra_platform::app::WindowAction::Drag);
+        self.window_actions
+            .push(zenthra_platform::app::WindowAction::Drag);
     }
 
     /// Returns the current cursor position in absolute screen coordinates,
@@ -995,33 +1232,42 @@ impl<'a> Ui<'a> {
     }
 
     pub fn set_blur(&mut self, blur: bool) {
-        self.window_actions.push(zenthra_platform::app::WindowAction::SetBlur(blur));
+        self.window_actions
+            .push(zenthra_platform::app::WindowAction::SetBlur(blur));
     }
 
     pub fn set_always_on_top(&mut self, on_top: bool) {
-        self.window_actions.push(zenthra_platform::app::WindowAction::SetAlwaysOnTop(on_top));
+        self.window_actions
+            .push(zenthra_platform::app::WindowAction::SetAlwaysOnTop(on_top));
     }
 
     pub fn set_window_size(&mut self, w: u32, h: u32) {
-        self.window_actions.push(zenthra_platform::app::WindowAction::SetSize(w, h));
+        self.window_actions
+            .push(zenthra_platform::app::WindowAction::SetSize(w, h));
     }
 
     pub fn set_window_position(&mut self, x: i32, y: i32) {
-        self.window_actions.push(zenthra_platform::app::WindowAction::SetPosition(x, y));
+        self.window_actions
+            .push(zenthra_platform::app::WindowAction::SetPosition(x, y));
     }
 
     pub fn set_cursor_hittest(&mut self, hittest: bool) {
-        self.window_actions.push(zenthra_platform::app::WindowAction::SetCursorHitTest(hittest));
+        self.window_actions
+            .push(zenthra_platform::app::WindowAction::SetCursorHitTest(
+                hittest,
+            ));
     }
 
     /// Requests the platform to display the on-screen soft keyboard (IME).
     pub fn show_soft_keyboard(&mut self) {
-        self.window_actions.push(zenthra_platform::app::WindowAction::SetImeAllowed(true));
+        self.window_actions
+            .push(zenthra_platform::app::WindowAction::SetImeAllowed(true));
     }
 
     /// Requests the platform to dismiss the on-screen soft keyboard (IME).
     pub fn hide_soft_keyboard(&mut self) {
-        self.window_actions.push(zenthra_platform::app::WindowAction::SetImeAllowed(false));
+        self.window_actions
+            .push(zenthra_platform::app::WindowAction::SetImeAllowed(false));
     }
 
     pub fn get_max_bounds(&self) -> (f32, f32) {
@@ -1048,7 +1294,10 @@ impl<'a> Ui<'a> {
         crate::button::ButtonBuilder::new(self, label)
     }
 
-    pub fn image(&mut self, source: zenthra_core::ImageSource) -> crate::image::ImageBuilder<'_, 'a> {
+    pub fn image(
+        &mut self,
+        source: zenthra_core::ImageSource,
+    ) -> crate::image::ImageBuilder<'_, 'a> {
         crate::image::ImageBuilder::new(self, source)
     }
 
@@ -1080,16 +1329,23 @@ impl<'a> Ui<'a> {
         self.advance(w, h, draw_start);
     }
 
-
     pub fn input<'b>(&mut self, buffer: &'b mut String) -> crate::input::InputBuilder<'_, 'a, 'b> {
         crate::input::InputBuilder::new(self, buffer)
     }
 
-    pub fn input_with_id<'b>(&mut self, buffer: &'b mut String, id: impl std::hash::Hash) -> crate::input::InputBuilder<'_, 'a, 'b> {
+    pub fn input_with_id<'b>(
+        &mut self,
+        buffer: &'b mut String,
+        id: impl std::hash::Hash,
+    ) -> crate::input::InputBuilder<'_, 'a, 'b> {
         crate::input::InputBuilder::new(self, buffer).id(id)
     }
 
-    pub fn slider<'b>(&mut self, value: &'b mut f32, id: impl std::hash::Hash) -> crate::slider::SliderBuilder<'_, 'a, 'b> {
+    pub fn slider<'b>(
+        &mut self,
+        value: &'b mut f32,
+        id: impl std::hash::Hash,
+    ) -> crate::slider::SliderBuilder<'_, 'a, 'b> {
         crate::slider::SliderBuilder::new(self, value).id(id)
     }
 
@@ -1097,32 +1353,61 @@ impl<'a> Ui<'a> {
         crate::progress_bar::ProgressBarBuilder::new(self, value)
     }
 
-    pub fn checkbox<'b>(&mut self, value: &'b mut bool, label: &str) -> crate::controls::checkbox::CheckboxBuilder<'_, 'a, 'b> {
+    pub fn checkbox<'b>(
+        &mut self,
+        value: &'b mut bool,
+        label: &str,
+    ) -> crate::controls::checkbox::CheckboxBuilder<'_, 'a, 'b> {
         crate::controls::checkbox::CheckboxBuilder::new(self, value, label)
     }
 
-    pub fn toggle<'b>(&mut self, value: &'b mut bool, label: impl Into<Option<&'b str>>) -> crate::controls::toggle::ToggleBuilder<'_, 'a, 'b> {
+    pub fn toggle<'b>(
+        &mut self,
+        value: &'b mut bool,
+        label: impl Into<Option<&'b str>>,
+    ) -> crate::controls::toggle::ToggleBuilder<'_, 'a, 'b> {
         let l: Option<&str> = label.into();
         crate::controls::toggle::ToggleBuilder::new(self, value, l)
     }
 
-    pub fn radio<'b, T: PartialEq + Clone>(&mut self, state: &'b mut T, value: T, label: &str) -> crate::controls::radio::RadioBuilder<'_, 'a, 'b, T> {
+    pub fn radio<'b, T: PartialEq + Clone>(
+        &mut self,
+        state: &'b mut T,
+        value: T,
+        label: &str,
+    ) -> crate::controls::radio::RadioBuilder<'_, 'a, 'b, T> {
         crate::controls::radio::RadioBuilder::new(self, state, value, label)
     }
 
-    pub fn dropdown<'b, T: PartialEq + Clone + ToString>(&mut self, selected: &'b mut T, options: Vec<T>) -> crate::controls::dropdown::DropdownBuilder<'_, 'a, 'b, T> {
+    pub fn dropdown<'b, T: PartialEq + Clone + ToString>(
+        &mut self,
+        selected: &'b mut T,
+        options: Vec<T>,
+    ) -> crate::controls::dropdown::DropdownBuilder<'_, 'a, 'b, T> {
         crate::controls::dropdown::DropdownBuilder::new(self, selected, options)
     }
 
-    pub fn text_area<'b>(&mut self, buffer: &'b mut String) -> crate::text_area::TextAreaBuilder<'_, 'a, 'b> {
+    pub fn text_area<'b>(
+        &mut self,
+        buffer: &'b mut String,
+    ) -> crate::text_area::TextAreaBuilder<'_, 'a, 'b> {
         crate::text_area::TextAreaBuilder::new(self, buffer)
     }
 
-    pub fn text_area_with_id<'b>(&mut self, buffer: &'b mut String, id: impl std::hash::Hash) -> crate::text_area::TextAreaBuilder<'_, 'a, 'b> {
+    pub fn text_area_with_id<'b>(
+        &mut self,
+        buffer: &'b mut String,
+        id: impl std::hash::Hash,
+    ) -> crate::text_area::TextAreaBuilder<'_, 'a, 'b> {
         crate::text_area::TextAreaBuilder::new(self, buffer).id(id)
     }
 
-    pub fn window<'b>(&mut self, title: &str, is_open: &'b mut bool, pos: &'b mut [f32; 2]) -> crate::window::FloatingWindowBuilder<'_, 'a, 'b> {
+    pub fn window<'b>(
+        &mut self,
+        title: &str,
+        is_open: &'b mut bool,
+        pos: &'b mut [f32; 2],
+    ) -> crate::window::FloatingWindowBuilder<'_, 'a, 'b> {
         crate::window::FloatingWindowBuilder::new(self, title, is_open, pos)
     }
 
@@ -1130,11 +1415,19 @@ impl<'a> Ui<'a> {
         crate::controls::menu::MenuBarBuilder::new(self)
     }
 
-    pub fn drag_value<'b, N: crate::controls::drag_value::NumericValue>(&mut self, value: &'b mut N, id: impl std::hash::Hash) -> crate::controls::drag_value::DragValueBuilder<'_, 'a, 'b, N> {
+    pub fn drag_value<'b, N: crate::controls::drag_value::NumericValue>(
+        &mut self,
+        value: &'b mut N,
+        id: impl std::hash::Hash,
+    ) -> crate::controls::drag_value::DragValueBuilder<'_, 'a, 'b, N> {
         crate::controls::drag_value::DragValueBuilder::new(self, value, id)
     }
 
-    pub fn number_box<'b, N: crate::controls::drag_value::NumericValue>(&mut self, value: &'b mut N, id: impl std::hash::Hash) -> crate::controls::drag_value::DragValueBuilder<'_, 'a, 'b, N> {
+    pub fn number_box<'b, N: crate::controls::drag_value::NumericValue>(
+        &mut self,
+        value: &'b mut N,
+        id: impl std::hash::Hash,
+    ) -> crate::controls::drag_value::DragValueBuilder<'_, 'a, 'b, N> {
         crate::controls::drag_value::DragValueBuilder::new(self, value, id)
     }
 
@@ -1156,7 +1449,10 @@ impl<'a> Ui<'a> {
         self.spacing(3.0);
     }
 
-    pub fn popover(&mut self, anchor_id: zenthra_core::Id) -> crate::controls::popover::PopoverBuilder<'_, 'a> {
+    pub fn popover(
+        &mut self,
+        anchor_id: zenthra_core::Id,
+    ) -> crate::controls::popover::PopoverBuilder<'_, 'a> {
         crate::controls::popover::PopoverBuilder::new(self, anchor_id)
     }
 
@@ -1180,8 +1476,7 @@ impl<'a> Ui<'a> {
     pub fn mouse_in_rect(&self, x: f32, y: f32, w: f32, h: f32) -> bool {
         let mx = self.mouse_x;
         let my = self.mouse_y;
-        mx >= x && mx <= x + w &&
-        my >= y && my <= y + h
+        mx >= x && mx <= x + w && my >= y && my <= y + h
     }
 
     pub fn is_rect_visible(&self, rect: Rect) -> bool {
@@ -1189,11 +1484,13 @@ impl<'a> Ui<'a> {
         let rh = rect.size.height;
         let rx = rect.origin.x + self.offset_x;
         let ry = rect.origin.y + self.offset_y;
-        
+
         // Bleed allows items slightly off-screen to remain drawn (prevents flickering)
         let bleed = 150.0;
-        rx + rw + bleed >= 0.0 && rx - bleed <= self.width &&
-        ry + rh + bleed >= 0.0 && ry - bleed <= self.height
+        rx + rw + bleed >= 0.0
+            && rx - bleed <= self.width
+            && ry + rh + bleed >= 0.0
+            && ry - bleed <= self.height
     }
 
     /// Converts a logical [x, y, w, h] rect to physical pixels for GPU clipping.
@@ -1209,7 +1506,7 @@ impl<'a> Ui<'a> {
         self.child_draw_ranges.push((draw_start, draw_end));
         self.child_sizes.push((w, h));
         self.child_origins.push((self.cursor_x, self.cursor_y));
-        
+
         let id_start = self.id_ranges.last().map(|(_, end)| *end).unwrap_or(0);
         let id_end = self.id_log.len();
         self.id_ranges.push((id_start, id_end));
@@ -1240,19 +1537,31 @@ impl<'a> Ui<'a> {
     }
 
     pub fn h1(&mut self, content: &str) -> TextBuilder<'_, 'a> {
-        self.text(content).size(40.0).font_weight(crate::text::FontWeight::Bold).wrap(crate::text::TextWrap::Word)
+        self.text(content)
+            .size(40.0)
+            .font_weight(crate::text::FontWeight::Bold)
+            .wrap(crate::text::TextWrap::Word)
     }
 
     pub fn h2(&mut self, content: &str) -> TextBuilder<'_, 'a> {
-        self.text(content).size(32.0).font_weight(crate::text::FontWeight::Bold).wrap(crate::text::TextWrap::Word)
+        self.text(content)
+            .size(32.0)
+            .font_weight(crate::text::FontWeight::Bold)
+            .wrap(crate::text::TextWrap::Word)
     }
 
     pub fn h3(&mut self, content: &str) -> TextBuilder<'_, 'a> {
-        self.text(content).size(24.0).font_weight(crate::text::FontWeight::Bold).wrap(crate::text::TextWrap::Word)
+        self.text(content)
+            .size(24.0)
+            .font_weight(crate::text::FontWeight::Bold)
+            .wrap(crate::text::TextWrap::Word)
     }
 
     pub fn h4(&mut self, content: &str) -> TextBuilder<'_, 'a> {
-        self.text(content).size(20.0).font_weight(crate::text::FontWeight::Bold).wrap(crate::text::TextWrap::Word)
+        self.text(content)
+            .size(20.0)
+            .font_weight(crate::text::FontWeight::Bold)
+            .wrap(crate::text::TextWrap::Word)
     }
 
     pub fn card(&mut self) -> crate::containers::card::CardBuilder<'_, 'a> {
@@ -1264,7 +1573,9 @@ impl<'a> Ui<'a> {
     }
 
     pub fn card_header<F>(&mut self, title: &str, subtitle: &str, actions: F)
-    where F: FnOnce(&mut Ui) {
+    where
+        F: FnOnce(&mut Ui),
+    {
         self.container()
             .fill_x()
             .row()
@@ -1273,24 +1584,22 @@ impl<'a> Ui<'a> {
             .valign(zenthra_core::Align::Center)
             .padding_bottom(8.0)
             .show(|ui| {
-                ui.container()
-                    .column()
-                    .show(|ui| {
-                        ui.text(title)
+                ui.container().column().show(|ui| {
+                    ui.text(title)
+                        .wrap(crate::text::TextWrap::Word)
+                        .size(16.0)
+                        .font_weight(crate::text::FontWeight::Bold)
+                        .color(Color::WHITE)
+                        .show();
+                    if !subtitle.is_empty() {
+                        ui.spacing(2.0);
+                        ui.text(subtitle)
                             .wrap(crate::text::TextWrap::Word)
-                            .size(16.0)
-                            .font_weight(crate::text::FontWeight::Bold)
-                            .color(Color::WHITE)
+                            .size(12.0)
+                            .color(Color::rgb(0.6, 0.6, 0.6))
                             .show();
-                        if !subtitle.is_empty() {
-                            ui.spacing(2.0);
-                            ui.text(subtitle)
-                                .wrap(crate::text::TextWrap::Word)
-                                .size(12.0)
-                                .color(Color::rgb(0.6, 0.6, 0.6))
-                                .show();
-                        }
-                    });
+                    }
+                });
 
                 ui.container()
                     .row()
@@ -1302,12 +1611,11 @@ impl<'a> Ui<'a> {
     }
 
     pub fn card_footer<F>(&mut self, f: F)
-    where F: FnOnce(&mut Ui) {
+    where
+        F: FnOnce(&mut Ui),
+    {
         self.card_divider();
-        self.container()
-            .fill_x()
-            .row()
-            .show(f);
+        self.container().fill_x().row().show(f);
     }
 
     pub fn card_divider(&mut self) {
@@ -1324,7 +1632,11 @@ impl<'a> Ui<'a> {
         crate::layout::StackBuilder::new(self)
     }
 
-    pub fn splitter<'b>(&mut self, value: &'b mut f32, range: std::ops::RangeInclusive<f32>) -> crate::layout::SplitterBuilder<'_, 'a, 'b> {
+    pub fn splitter<'b>(
+        &mut self,
+        value: &'b mut f32,
+        range: std::ops::RangeInclusive<f32>,
+    ) -> crate::layout::SplitterBuilder<'_, 'a, 'b> {
         crate::layout::SplitterBuilder::new(self, value, range)
     }
 }
@@ -1375,12 +1687,11 @@ pub struct EventHandler<'a> {
     pub callback: Box<dyn FnMut(&mut EventContext, &WidgetEvent) + 'a>,
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
     use crate::macros::Style;
+    use std::collections::HashMap;
 
     #[test]
     fn test_hover_viewport_bounds() {
@@ -1397,12 +1708,22 @@ mod tests {
 
         // 1. Create a UI with mouse position at (50.0, 50.0)
         let mut ui = Ui::new(
-            100, 100, 1.0, None, Vec::new(), None,
-            (50.0, 50.0), false,
+            100,
+            100,
+            1.0,
+            None,
+            Vec::new(),
+            None,
+            (50.0, 50.0),
+            false,
             &mut scroll_state,
             &mut cursor_state,
             &mut interaction_state,
-            None, None, false, false, 0.0,
+            None,
+            None,
+            false,
+            false,
+            0.0,
             &layout_cache,
             &mut next_layout_cache,
             &screen_layout_cache,
@@ -1440,12 +1761,22 @@ mod tests {
         let image_sizes = HashMap::new();
 
         let mut ui = Ui::new(
-            100, 100, 1.0, None, Vec::new(), None,
-            (50.0, 50.0), false,
+            100,
+            100,
+            1.0,
+            None,
+            Vec::new(),
+            None,
+            (50.0, 50.0),
+            false,
             &mut scroll_state,
             &mut cursor_state,
             &mut interaction_state,
-            None, None, false, false, 0.0,
+            None,
+            None,
+            false,
+            false,
+            0.0,
             &layout_cache,
             &mut next_layout_cache,
             &screen_layout_cache,
@@ -1469,7 +1800,9 @@ mod tests {
         {
             let trace_capture = trace.clone();
             ui.add_listener(parent_id, EventPhase::Capture, move |_, _| {
-                trace_capture.borrow_mut().push("parent_capture".to_string());
+                trace_capture
+                    .borrow_mut()
+                    .push("parent_capture".to_string());
             });
         }
         {
@@ -1481,7 +1814,9 @@ mod tests {
         {
             let trace_capture = trace.clone();
             ui.add_listener(middle_id, EventPhase::Capture, move |_, _| {
-                trace_capture.borrow_mut().push("middle_capture".to_string());
+                trace_capture
+                    .borrow_mut()
+                    .push("middle_capture".to_string());
             });
         }
         {
@@ -1517,13 +1852,17 @@ mod tests {
         {
             let trace_capture = trace.clone();
             ui.add_listener(parent_id, EventPhase::Capture, move |_, _| {
-                trace_capture.borrow_mut().push("parent_capture".to_string());
+                trace_capture
+                    .borrow_mut()
+                    .push("parent_capture".to_string());
             });
         }
         {
             let trace_capture = trace.clone();
             ui.add_listener(middle_id, EventPhase::Capture, move |ctx, _| {
-                trace_capture.borrow_mut().push("middle_capture".to_string());
+                trace_capture
+                    .borrow_mut()
+                    .push("middle_capture".to_string());
                 ctx.stop_propagation();
             });
         }
@@ -1538,10 +1877,7 @@ mod tests {
 
         assert_eq!(
             *trace.borrow(),
-            vec![
-                "parent_capture".to_string(),
-                "middle_capture".to_string(),
-            ]
+            vec!["parent_capture".to_string(), "middle_capture".to_string(),]
         );
     }
 
@@ -1561,12 +1897,22 @@ mod tests {
         for frame in 1..=3 {
             let hovered_item_0 = {
                 let mut ui = Ui::new(
-                    800, 600, 1.0, None, Vec::new(), None,
-                    (70.0, 50.0), false, // Mouse is over item 0's image
+                    800,
+                    600,
+                    1.0,
+                    None,
+                    Vec::new(),
+                    None,
+                    (70.0, 50.0),
+                    false, // Mouse is over item 0's image
                     &mut scroll_state,
                     &mut cursor_state,
                     &mut interaction_state,
-                    None, None, false, false, 0.0,
+                    None,
+                    None,
+                    false,
+                    false,
+                    0.0,
                     &layout_cache,
                     &mut next_layout_cache,
                     &screen_layout_cache,
@@ -1578,42 +1924,53 @@ mod tests {
 
                 let mut hov = false;
 
-                ui.container().id("list_container").width(800.0).height(600.0).show(|ui| {
-                    ui.lazy_container()
-                        .item_size(112.0, 96.0)
-                        .count(4)
-                        .id("grid")
-                        .show(|ui, idx| {
-                            let item_id = Id::from_u64(1000 + idx as u64);
-                            let (cur_x, cur_y) = (ui.cursor_x, ui.cursor_y);
-                            let resp = ui.container()
-                                .id(item_id)
-                                .pos(cur_x, cur_y)
-                                .width(112.0)
-                                .height(96.0)
-                                .column()
-                                .align(zenthra_core::Align::Center)
-                                .valign(zenthra_core::Align::Center)
-                                .gap(2.0)
-                                .radius_all(6.0)
-                                .padding(2.0, 2.0, 2.0, 2.0)
-                                .clip(true)
-                                .show(|ui| {
-                                    ui.image(zenthra_core::ImageSource::Bytes(std::sync::Arc::from(&[][..])))
+                ui.container()
+                    .id("list_container")
+                    .width(800.0)
+                    .height(600.0)
+                    .show(|ui| {
+                        ui.lazy_container()
+                            .item_size(112.0, 96.0)
+                            .count(4)
+                            .id("grid")
+                            .show(|ui, idx| {
+                                let item_id = Id::from_u64(1000 + idx as u64);
+                                let (cur_x, cur_y) = (ui.cursor_x, ui.cursor_y);
+                                let resp = ui
+                                    .container()
+                                    .id(item_id)
+                                    .pos(cur_x, cur_y)
+                                    .width(112.0)
+                                    .height(96.0)
+                                    .column()
+                                    .align(zenthra_core::Align::Center)
+                                    .valign(zenthra_core::Align::Center)
+                                    .gap(2.0)
+                                    .radius_all(6.0)
+                                    .padding(2.0, 2.0, 2.0, 2.0)
+                                    .clip(true)
+                                    .show(|ui| {
+                                        ui.image(zenthra_core::ImageSource::Bytes(
+                                            std::sync::Arc::from(&[][..]),
+                                        ))
                                         .width(64.0)
                                         .height(64.0)
                                         .fit(zenthra_core::ObjectFit::Contain)
                                         .show();
-                                    ui.container().row().gap(4.0).valign(zenthra_core::Align::Center).show(|ui| {
-                                        ui.text("test").show();
+                                        ui.container()
+                                            .row()
+                                            .gap(4.0)
+                                            .valign(zenthra_core::Align::Center)
+                                            .show(|ui| {
+                                                ui.text("test").show();
+                                            });
                                     });
-                                });
 
-                            if idx == 0 {
-                                hov = resp.hovered;
-                            }
-                        });
-                });
+                                if idx == 0 {
+                                    hov = resp.hovered;
+                                }
+                            });
+                    });
                 hov
             };
 
@@ -1651,13 +2008,28 @@ mod tests {
         // Frame 1: Click "Theme" menu at (10.0, 10.0)
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (10.0, 10.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, true, false, 0.0, // clicked = true
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (10.0, 10.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                true,
+                false,
+                0.0, // clicked = true
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -1680,8 +2052,14 @@ mod tests {
         next_layout_cache.clear();
         next_screen_layout_cache.clear();
 
-        let menu_id = interaction_state.get(&active_menu_key).copied().unwrap_or(0.0);
-        assert_ne!(menu_id, 0.0, "Theme menu should be active after clicking it");
+        let menu_id = interaction_state
+            .get(&active_menu_key)
+            .copied()
+            .unwrap_or(0.0);
+        assert_ne!(
+            menu_id, 0.0,
+            "Theme menu should be active after clicking it"
+        );
 
         // Frame 2: Hover over Accent Color
         for (id, rect) in &screen_layout_cache {
@@ -1692,13 +2070,28 @@ mod tests {
         // Run Frame 2 with mouse at Accent Color (cursor_y should be around 30 + 26*4 + 8)
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (50.0, 150.0), false, // hovering at Accent Color
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (50.0, 150.0),
+                false, // hovering at Accent Color
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             ui.container().row().show(|ui| {
@@ -1728,13 +2121,28 @@ mod tests {
         // Frame 3: Click "Accent Color" with clicked = true at (50.0, 150.0)
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (50.0, 150.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, true, false, 0.0, // clicked = true
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (50.0, 150.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                true,
+                false,
+                0.0, // clicked = true
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -1757,10 +2165,23 @@ mod tests {
 
             // Title bar light dismiss logic at end
             let clicked = ui.clicked;
-            let active_menu_id = ui.interaction_state.get(&active_menu_key).copied().map(|v| v as u64).unwrap_or(0);
-            let hover_flag = ui.interaction_state.get(&hover_flag_key).copied().unwrap_or(0.0) > 0.5;
+            let active_menu_id = ui
+                .interaction_state
+                .get(&active_menu_key)
+                .copied()
+                .map(|v| v as u64)
+                .unwrap_or(0);
+            let hover_flag = ui
+                .interaction_state
+                .get(&hover_flag_key)
+                .copied()
+                .unwrap_or(0.0)
+                > 0.5;
 
-            eprintln!("Frame 3 end: clicked={}, active_menu_id={}, hover_flag={}", clicked, active_menu_id, hover_flag);
+            eprintln!(
+                "Frame 3 end: clicked={}, active_menu_id={}, hover_flag={}",
+                clicked, active_menu_id, hover_flag
+            );
             if active_menu_id != 0 && clicked && !hover_flag {
                 eprintln!("LIGHT DISMISS TRIGGERED IN FRAME 3!");
                 ui.interaction_state.insert(active_menu_key, 0.0);
@@ -1768,9 +2189,15 @@ mod tests {
             }
         }
 
-        let sub_id = interaction_state.get(&active_submenu_key).copied().unwrap_or(0.0);
+        let sub_id = interaction_state
+            .get(&active_submenu_key)
+            .copied()
+            .unwrap_or(0.0);
         eprintln!("After Frame 3, active_submenu_key = {}", sub_id);
-        assert_ne!(sub_id, 0.0, "Accent Color submenu should be active after clicking it!");
+        assert_ne!(
+            sub_id, 0.0,
+            "Accent Color submenu should be active after clicking it!"
+        );
 
         layout_cache = next_layout_cache.clone();
         screen_layout_cache = next_screen_layout_cache.clone();
@@ -1780,13 +2207,28 @@ mod tests {
         // Frame 4: Accent Color is active, render sub-menu
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (50.0, 150.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (50.0, 150.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -1810,7 +2252,10 @@ mod tests {
             eprintln!("Frame 4 cache: id={:?}, rect={:?}", id, rect);
             rect.origin.x > 200.0 // Submenu is to the right
         });
-        assert!(yellow_found, "Submenu popup item (Yellow) should be rendered in screen layout cache");
+        assert!(
+            yellow_found,
+            "Submenu popup item (Yellow) should be rendered in screen layout cache"
+        );
     }
 
     #[test]
@@ -1831,125 +2276,186 @@ mod tests {
         let bubble_id = Id::from_u64(999_100_000);
         let copy_btn_id = Id::from_u64(999_100_001);
 
-        let render_frame = |ui: &mut Ui,
-                            clicked_zene: &mut bool,
-                            clicked_settings: &mut bool| {
-            // Main background column
-            ui.container().width(800.0).height(600.0).column().show(|ui| {
-                // Title bar (height 36)
-                ui.container().width(800.0).height(36.0).show(|_| {});
+        let render_frame =
+            |ui: &mut Ui, clicked_zene: &mut bool, clicked_settings: &mut bool| {
+                // Main background column
+                ui.container()
+                    .width(800.0)
+                    .height(600.0)
+                    .column()
+                    .show(|ui| {
+                        // Title bar (height 36)
+                        ui.container().width(800.0).height(36.0).show(|_| {});
 
-                // Middle area (height 540)
-                ui.container().width(800.0).height(540.0).row().show(|ui| {
-                    // Buffer area (width 500)
-                    ui.container().width(500.0).height(540.0).show(|_| {});
+                        // Middle area (height 540)
+                        ui.container().width(800.0).height(540.0).row().show(|ui| {
+                            // Buffer area (width 500)
+                            ui.container().width(500.0).height(540.0).show(|_| {});
 
-                    // AI panel (width 300)
-                    let ai_w = 300.0;
-                    let ai_h = 540.0;
-                    ui.container().id(Id::from_u64(8888)).width(ai_w).height(ai_h).clip(true).column().show(|ui| {
-                        // Header (height 32)
-                        ui.container().width(ai_w).height(32.0).row().show(|ui| {
-                            ui.container().width(200.0).height(32.0).show(|_| {});
-                            ui.container().raw_id(ai_more_btn_id).width(22.0).height(22.0).interactive(true).role(zenthra_core::Role::Button).show(|_| {});
-                        });
+                            // AI panel (width 300)
+                            let ai_w = 300.0;
+                            let ai_h = 540.0;
+                            ui.container()
+                                .id(Id::from_u64(8888))
+                                .width(ai_w)
+                                .height(ai_h)
+                                .clip(true)
+                                .column()
+                                .show(|ui| {
+                                    // Header (height 32)
+                                    ui.container().width(ai_w).height(32.0).row().show(|ui| {
+                                        ui.container().width(200.0).height(32.0).show(|_| {});
+                                        ui.container()
+                                            .raw_id(ai_more_btn_id)
+                                            .width(22.0)
+                                            .height(22.0)
+                                            .interactive(true)
+                                            .role(zenthra_core::Role::Button)
+                                            .show(|_| {});
+                                    });
 
-                        // Chat content (height 507)
-                        let content_h = ai_h - 33.0;
-                        ui.container().width(ai_w).height(content_h).column().show(|ui| {
-                            // Messages scroll area
-                            ui.container().id(msgs_scroll_id).width(ai_w).height(350.0).scroll_y(true).column().show(|ui| {
-                                // Message bubble
-                                ui.container().id(bubble_id).width(200.0).height(40.0).hover(Style::bg(Color::RED)).row().show(|ui| {
-                                    ui.container().id(copy_btn_id).width(20.0).height(20.0).hover(Style::bg(Color::GREEN)).interactive(true).role(zenthra_core::Role::Button).show(|_| {});
+                                    // Chat content (height 507)
+                                    let content_h = ai_h - 33.0;
+                                    ui.container().width(ai_w).height(content_h).column().show(
+                                        |ui| {
+                                            // Messages scroll area
+                                            ui.container()
+                                                .id(msgs_scroll_id)
+                                                .width(ai_w)
+                                                .height(350.0)
+                                                .scroll_y(true)
+                                                .column()
+                                                .show(|ui| {
+                                                    // Message bubble
+                                                    ui.container()
+                                                        .id(bubble_id)
+                                                        .width(200.0)
+                                                        .height(40.0)
+                                                        .hover(Style::bg(Color::RED))
+                                                        .row()
+                                                        .show(|ui| {
+                                                            ui.container()
+                                                                .id(copy_btn_id)
+                                                                .width(20.0)
+                                                                .height(20.0)
+                                                                .hover(Style::bg(Color::GREEN))
+                                                                .interactive(true)
+                                                                .role(zenthra_core::Role::Button)
+                                                                .show(|_| {});
+                                                        });
+                                                });
+
+                                            // Prompt dock
+                                            ui.container().width(ai_w).height(100.0).show(|_| {});
+                                        },
+                                    );
                                 });
-                            });
 
-                            // Prompt dock
-                            ui.container().width(ai_w).height(100.0).show(|_| {});
+                            // 3-dot menu popover
+                            let menu_w = 180.0;
+                            let menu_h = 122.0;
+                            ui.popover(ai_more_btn_id)
+                                .placement(zenthra_core::Placement::Bottom)
+                                .align(zenthra_core::PopoverAlign::End)
+                                .gap(4.0)
+                                .auto_flip(false)
+                                .width(menu_w)
+                                .height(menu_h)
+                                .show(|ui| {
+                                    ui.container().fill_x().column().gap(1.0).show(|ui| {
+                                        // Section 1 header
+                                        ui.container().padding(3.0, 6.0, 2.0, 6.0).show(|ui| {
+                                            ui.text("NATIVE AGENT").show();
+                                        });
+
+                                        // ZENE btn
+                                        let zene_btn = ui
+                                            .container()
+                                            .fill_x()
+                                            .padding(4.0, 6.0, 4.0, 6.0)
+                                            .radius_all(3.5)
+                                            .hover(Style::bg(Color::BLUE))
+                                            .interactive(true)
+                                            .role(zenthra_core::Role::Button)
+                                            .show(|ui| {
+                                                ui.text("ZENE").show();
+                                            });
+                                        if zene_btn.clicked {
+                                            *clicked_zene = true;
+                                        }
+
+                                        // Divider
+                                        ui.container().fill_x().height(1.0).show(|_| {});
+
+                                        // Section 2 header
+                                        ui.container().padding(2.0, 6.0, 2.0, 6.0).show(|ui| {
+                                            ui.text("EXTERNAL AGENTS").show();
+                                        });
+
+                                        // AG btn
+                                        let _ag_btn = ui
+                                            .container()
+                                            .fill_x()
+                                            .padding(4.0, 6.0, 4.0, 6.0)
+                                            .radius_all(3.5)
+                                            .hover(Style::bg(Color::BLUE))
+                                            .interactive(true)
+                                            .role(zenthra_core::Role::Button)
+                                            .show(|ui| {
+                                                ui.text("Google Antigravity").show();
+                                            });
+
+                                        // Divider
+                                        ui.container().fill_x().height(1.0).show(|_| {});
+
+                                        // Settings btn
+                                        let set_btn = ui
+                                            .container()
+                                            .fill_x()
+                                            .padding(4.0, 6.0, 4.0, 6.0)
+                                            .radius_all(3.5)
+                                            .hover(Style::bg(Color::BLUE))
+                                            .interactive(true)
+                                            .role(zenthra_core::Role::Button)
+                                            .show(|ui| {
+                                                ui.text("AI & Agent Settings...").show();
+                                            });
+                                        if set_btn.clicked {
+                                            *clicked_settings = true;
+                                        }
+                                    });
+                                });
                         });
                     });
-
-                    // 3-dot menu popover
-                    let menu_w = 180.0;
-                    let menu_h = 122.0;
-                    ui.popover(ai_more_btn_id)
-                        .placement(zenthra_core::Placement::Bottom)
-                        .align(zenthra_core::PopoverAlign::End)
-                        .gap(4.0)
-                        .auto_flip(false)
-                        .width(menu_w)
-                        .height(menu_h)
-                        .show(|ui| {
-                            ui.container().fill_x().column().gap(1.0).show(|ui| {
-                                // Section 1 header
-                                ui.container().padding(3.0, 6.0, 2.0, 6.0).show(|ui| {
-                                    ui.text("NATIVE AGENT").show();
-                                });
-
-                                // ZENE btn
-                                let zene_btn = ui.container()
-                                    .fill_x()
-                                    .padding(4.0, 6.0, 4.0, 6.0)
-                                    .radius_all(3.5)
-                                    .hover(Style::bg(Color::BLUE))
-                                    .interactive(true).role(zenthra_core::Role::Button)
-                                    .show(|ui| {
-                                        ui.text("ZENE").show();
-                                    });
-                                if zene_btn.clicked { *clicked_zene = true; }
-
-                                // Divider
-                                ui.container().fill_x().height(1.0).show(|_| {});
-
-                                // Section 2 header
-                                ui.container().padding(2.0, 6.0, 2.0, 6.0).show(|ui| {
-                                    ui.text("EXTERNAL AGENTS").show();
-                                });
-
-                                // AG btn
-                                let _ag_btn = ui.container()
-                                    .fill_x()
-                                    .padding(4.0, 6.0, 4.0, 6.0)
-                                    .radius_all(3.5)
-                                    .hover(Style::bg(Color::BLUE))
-                                    .interactive(true).role(zenthra_core::Role::Button)
-                                    .show(|ui| {
-                                        ui.text("Google Antigravity").show();
-                                    });
-
-                                // Divider
-                                ui.container().fill_x().height(1.0).show(|_| {});
-
-                                // Settings btn
-                                let set_btn = ui.container()
-                                    .fill_x()
-                                    .padding(4.0, 6.0, 4.0, 6.0)
-                                    .radius_all(3.5)
-                                    .hover(Style::bg(Color::BLUE))
-                                    .interactive(true).role(zenthra_core::Role::Button)
-                                    .show(|ui| {
-                                        ui.text("AI & Agent Settings...").show();
-                                    });
-                                if set_btn.clicked { *clicked_settings = true; }
-                            });
-                        });
-                });
-            });
-        };
+            };
 
         // Frame 1: Initial render
         {
             let mut cz = false;
             let mut cs = false;
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             render_frame(&mut ui, &mut cz, &mut cs);
@@ -1979,13 +2485,28 @@ mod tests {
         // Test 1: Click on ZENE (x = 600.0, y = 100.0)
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (600.0, 100.0), true,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, true, false, 0.0, // clicked = true
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (600.0, 100.0),
+                true,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                true,
+                false,
+                0.0, // clicked = true
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             render_frame(&mut ui, &mut clicked_zene, &mut clicked_settings);
@@ -1994,20 +2515,41 @@ mod tests {
         // Test 2: Click on Settings (x = 600.0, y = 190.0)
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (600.0, 190.0), true,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, true, false, 0.0, // clicked = true
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (600.0, 190.0),
+                true,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                true,
+                false,
+                0.0, // clicked = true
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             render_frame(&mut ui, &mut clicked_zene, &mut clicked_settings);
         }
 
-        assert!(clicked_zene, "ZENE button must be clicked when clicking inside it!");
-        assert!(clicked_settings, "Settings button must be clicked when clicking inside it!");
+        assert!(
+            clicked_zene,
+            "ZENE button must be clicked when clicking inside it!"
+        );
+        assert!(
+            clicked_settings,
+            "Settings button must be clicked when clicking inside it!"
+        );
     }
 
     #[test]
@@ -2028,86 +2570,140 @@ mod tests {
 
         let render_model_picker = |ui: &mut Ui, clicked_model: &mut Option<usize>| {
             // Main layout
-            ui.container().width(800.0).height(600.0).column().show(|ui| {
-                ui.container().width(800.0).height(36.0).show(|_| {});
-                ui.container().width(800.0).height(540.0).row().show(|ui| {
-                    ui.container().width(500.0).height(540.0).show(|_| {});
+            ui.container()
+                .width(800.0)
+                .height(600.0)
+                .column()
+                .show(|ui| {
+                    ui.container().width(800.0).height(36.0).show(|_| {});
+                    ui.container().width(800.0).height(540.0).row().show(|ui| {
+                        ui.container().width(500.0).height(540.0).show(|_| {});
 
-                    let ai_w = 300.0;
-                    let ai_h = 540.0;
-                    ui.container().id(Id::from_u64(8888)).width(ai_w).height(ai_h).clip(true).column().show(|ui| {
-                        ui.container().width(ai_w).height(32.0).show(|_| {});
+                        let ai_w = 300.0;
+                        let ai_h = 540.0;
+                        ui.container()
+                            .id(Id::from_u64(8888))
+                            .width(ai_w)
+                            .height(ai_h)
+                            .clip(true)
+                            .column()
+                            .show(|ui| {
+                                ui.container().width(ai_w).height(32.0).show(|_| {});
 
-                        let content_h = ai_h - 33.0;
-                        ui.container().width(ai_w).height(content_h).column().show(|ui| {
-                            // Messages scroll area
-                            ui.container().id(msgs_scroll_id).width(ai_w).height(350.0).scroll_y(true).column().show(|ui| {
-                                ui.container().width(200.0).height(200.0).hover(Style::bg(Color::RED)).show(|_| {});
-                            });
-
-                            // Prompt dock (height 120, at y = 36 + 32 + 350 = 418)
-                            ui.container().width(ai_w).height(120.0).column().show(|ui| {
-                                ui.container().width(ai_w).height(80.0).show(|_| {});
-                                // Bottom bar with model button
-                                ui.container().width(ai_w).height(26.0).row().show(|ui| {
-                                    ui.container().raw_id(model_btn_id).width(60.0).height(24.0).interactive(true).role(zenthra_core::Role::Button).show(|_| {});
-                                });
-                            });
-                        });
-                    });
-
-                    // Popover for model picker: Placement::Top anchored to model_btn_id
-                    let menu_w = 220.0;
-                    let menu_h = 240.0;
-                    ui.popover(model_btn_id)
-                        .placement(zenthra_core::Placement::Top)
-                        .align(zenthra_core::PopoverAlign::Start)
-                        .gap(3.0)
-                        .auto_flip(false)
-                        .width(menu_w)
-                        .height(menu_h)
-                        .show(|ui| {
-                            ui.container()
-                                .raw_id(Id::from_u64(0xF00D_1101))
-                                .fill_x()
-                                .height(menu_h - 6.0)
-                                .column()
-                                .gap(1.2)
-                                .scroll_y(true)
-                                .show(|ui| {
-                                    for i in 0..6 {
-                                        let row_id = Id::from_u64(0xBEEF_0000 + i as u64);
-                                        let row = ui.container()
-                                            .raw_id(row_id)
-                                            .interactive(true).role(zenthra_core::Role::Button)
-                                            .fill_x()
-                                            .height(26.0)
-                                            .hover(Style::bg(Color::BLUE))
-                                            .row()
+                                let content_h = ai_h - 33.0;
+                                ui.container()
+                                    .width(ai_w)
+                                    .height(content_h)
+                                    .column()
+                                    .show(|ui| {
+                                        // Messages scroll area
+                                        ui.container()
+                                            .id(msgs_scroll_id)
+                                            .width(ai_w)
+                                            .height(350.0)
+                                            .scroll_y(true)
+                                            .column()
                                             .show(|ui| {
-                                                ui.text(&format!("Model {}", i)).show();
+                                                ui.container()
+                                                    .width(200.0)
+                                                    .height(200.0)
+                                                    .hover(Style::bg(Color::RED))
+                                                    .show(|_| {});
                                             });
-                                        if row.clicked || (row.hovered && ui.clicked) {
-                                            *clicked_model = Some(i);
+
+                                        // Prompt dock (height 120, at y = 36 + 32 + 350 = 418)
+                                        ui.container().width(ai_w).height(120.0).column().show(
+                                            |ui| {
+                                                ui.container()
+                                                    .width(ai_w)
+                                                    .height(80.0)
+                                                    .show(|_| {});
+                                                // Bottom bar with model button
+                                                ui.container().width(ai_w).height(26.0).row().show(
+                                                    |ui| {
+                                                        ui.container()
+                                                            .raw_id(model_btn_id)
+                                                            .width(60.0)
+                                                            .height(24.0)
+                                                            .interactive(true)
+                                                            .role(zenthra_core::Role::Button)
+                                                            .show(|_| {});
+                                                    },
+                                                );
+                                            },
+                                        );
+                                    });
+                            });
+
+                        // Popover for model picker: Placement::Top anchored to model_btn_id
+                        let menu_w = 220.0;
+                        let menu_h = 240.0;
+                        ui.popover(model_btn_id)
+                            .placement(zenthra_core::Placement::Top)
+                            .align(zenthra_core::PopoverAlign::Start)
+                            .gap(3.0)
+                            .auto_flip(false)
+                            .width(menu_w)
+                            .height(menu_h)
+                            .show(|ui| {
+                                ui.container()
+                                    .raw_id(Id::from_u64(0xF00D_1101))
+                                    .fill_x()
+                                    .height(menu_h - 6.0)
+                                    .column()
+                                    .gap(1.2)
+                                    .scroll_y(true)
+                                    .show(|ui| {
+                                        for i in 0..6 {
+                                            let row_id = Id::from_u64(0xBEEF_0000 + i as u64);
+                                            let row = ui
+                                                .container()
+                                                .raw_id(row_id)
+                                                .interactive(true)
+                                                .role(zenthra_core::Role::Button)
+                                                .fill_x()
+                                                .height(26.0)
+                                                .hover(Style::bg(Color::BLUE))
+                                                .row()
+                                                .show(|ui| {
+                                                    ui.text(&format!("Model {}", i)).show();
+                                                });
+                                            if row.clicked || (row.hovered && ui.clicked) {
+                                                *clicked_model = Some(i);
+                                            }
                                         }
-                                    }
-                                });
-                        });
+                                    });
+                            });
+                    });
                 });
-            });
         };
 
         // Frame 1
         {
             let mut cm = None;
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             render_model_picker(&mut ui, &mut cm);
@@ -2119,19 +2715,40 @@ mod tests {
         next_screen_layout_cache.clear();
 
         // Test clicking Model 0 (top model) vs Model 5 (bottom model)
-        let m0_rect = screen_layout_cache.get(&Id::from_u64(0xBEEF_0000)).copied().unwrap();
-        let m5_rect = screen_layout_cache.get(&Id::from_u64(0xBEEF_0005)).copied().unwrap();
+        let m0_rect = screen_layout_cache
+            .get(&Id::from_u64(0xBEEF_0000))
+            .copied()
+            .unwrap();
+        let m5_rect = screen_layout_cache
+            .get(&Id::from_u64(0xBEEF_0005))
+            .copied()
+            .unwrap();
 
         let mut clicked_m0 = None;
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (m0_rect.origin.x + 10.0, m0_rect.origin.y + 10.0), true,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, true, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (m0_rect.origin.x + 10.0, m0_rect.origin.y + 10.0),
+                true,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                true,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             render_model_picker(&mut ui, &mut clicked_m0);
@@ -2140,23 +2757,42 @@ mod tests {
         let mut clicked_m5 = None;
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (m5_rect.origin.x + 10.0, m5_rect.origin.y + 10.0), true,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, true, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (m5_rect.origin.x + 10.0, m5_rect.origin.y + 10.0),
+                true,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                true,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             render_model_picker(&mut ui, &mut clicked_m5);
         }
 
-        assert_eq!(clicked_m0, Some(0), "Model 0 (top of popover) must be clickable!");
-        assert_eq!(clicked_m5, Some(5), "Model 5 (bottom of popover) must be clickable!");
+        assert_eq!(
+            clicked_m0,
+            Some(0),
+            "Model 0 (top of popover) must be clickable!"
+        );
+        assert_eq!(
+            clicked_m5,
+            Some(5),
+            "Model 5 (bottom of popover) must be clickable!"
+        );
     }
 }
-
-
-
-
