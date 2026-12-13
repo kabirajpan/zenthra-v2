@@ -24,10 +24,10 @@ use wgpu::util::DeviceExt;
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct RectInstance {
-    pub pos: [f32; 2],           
-    pub size: [f32; 2],          
-    pub color: [f32; 4],         
-    pub radius: [f32; 4],        
+    pub pos: [f32; 2],
+    pub size: [f32; 2],
+    pub color: [f32; 4],
+    pub radius: [f32; 4],
     pub border_width: f32,       // offset 48
     pub border_color: [f32; 4],  // offset 52
     pub shadow_color: [f32; 4],  // offset 68
@@ -35,12 +35,12 @@ pub struct RectInstance {
     pub shadow_blur: f32,        // offset 92
     pub clip_rect: [f32; 4],     // offset 96
     pub grayscale: f32,          // offset 112
-    pub brightness: f32,         
-    pub opacity: f32,            
-    pub border_alignment: f32,   
-    pub color2: [f32; 4],        // offset 128
-    pub color3: [f32; 4],        // offset 144
-    pub color4: [f32; 4],        // offset 160
+    pub brightness: f32,
+    pub opacity: f32,
+    pub border_alignment: f32,
+    pub color2: [f32; 4],          // offset 128
+    pub color3: [f32; 4],          // offset 144
+    pub color4: [f32; 4],          // offset 160
     pub gradient_params: [f32; 4], // offset 176: [type, angle_or_count, anchor_x, anchor_y]
     pub gradient_stops: [f32; 4],  // offset 192: [s0, s1, s2, s3]
 }

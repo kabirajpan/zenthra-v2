@@ -8,7 +8,11 @@ pub struct TextPipeline {
 }
 
 impl TextPipeline {
-    pub fn new(device: &wgpu::Device, atlas: &super::atlas::GlyphAtlas, config: &wgpu::SurfaceConfiguration) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        atlas: &super::atlas::GlyphAtlas,
+        config: &wgpu::SurfaceConfiguration,
+    ) -> Self {
         let atlas_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Atlas Bind Group Layout"),
             entries: &[
@@ -35,25 +39,29 @@ impl TextPipeline {
             label: Some("Atlas Bind Group"),
             layout: &atlas_layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&atlas.view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&atlas.sampler) },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&atlas.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&atlas.sampler),
+                },
             ],
         });
 
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Uniform Bind Group Layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
                 },
-            ],
+                count: None,
+            }],
         });
 
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -66,9 +74,10 @@ impl TextPipeline {
         let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Uniform Bind Group"),
             layout: &uniform_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
-            ],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buffer.as_entire_binding(),
+            }],
         });
 
         let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
@@ -98,8 +107,8 @@ impl TextPipeline {
                 compilation_options: Default::default(),
             }),
             primitive: wgpu::PrimitiveState {
-                 topology: wgpu::PrimitiveTopology::TriangleStrip,
-                 ..Default::default()
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
             },
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
@@ -116,11 +125,20 @@ impl TextPipeline {
     }
 
     pub fn update_screen_size(&self, queue: &wgpu::Queue, width: f32, height: f32) {
-        queue.write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&[width, height]));
+        queue.write_buffer(
+            &self.uniform_buffer,
+            0,
+            bytemuck::cast_slice(&[width, height]),
+        );
     }
 
     /// Records the commands to draw the provided instances.
-    pub fn draw<'a>(&'a self, rpass: &mut wgpu::RenderPass<'a>, instance_buffer: &'a wgpu::Buffer, instance_count: u32) {
+    pub fn draw<'a>(
+        &'a self,
+        rpass: &mut wgpu::RenderPass<'a>,
+        instance_buffer: &'a wgpu::Buffer,
+        instance_count: u32,
+    ) {
         rpass.set_pipeline(&self.pipeline);
         rpass.set_bind_group(0, &self.atlas_bind_group, &[]);
         rpass.set_bind_group(1, &self.uniform_bind_group, &[]);
@@ -128,4 +146,3 @@ impl TextPipeline {
         rpass.draw(0..4, 0..instance_count);
     }
 }
-

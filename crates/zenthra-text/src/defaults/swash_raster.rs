@@ -1,17 +1,17 @@
 use crate::traits::rasterizer::Rasterizer;
 use crate::types::glyph::RasterizedGlyph;
 use crate::types::shaped_glyph::ShapedGlyph;
-use cosmic_text::{SwashCache, FontSystem};
+use cosmic_text::{FontSystem, SwashCache};
 
 /// A Rasterizer implementation that uses the `swash` engine.
-/// 
-/// This default implementation leverages `cosmic-text`'s SwashCache, 
+///
+/// This default implementation leverages `cosmic-text`'s SwashCache,
 /// but wraps it to satisfy the Zentype Rasterizer trait.
 use std::sync::{Arc, Mutex};
 
 /// A Rasterizer implementation that uses the `swash` engine.
-/// 
-/// This default implementation leverages `cosmic-text`'s SwashCache, 
+///
+/// This default implementation leverages `cosmic-text`'s SwashCache,
 /// but wraps it to satisfy the Zentype Rasterizer trait.
 pub struct SwashRasterizer {
     cache: SwashCache,
@@ -38,7 +38,7 @@ impl Rasterizer for SwashRasterizer {
         let mut fs = self.font_system.lock().unwrap();
         // Use the cache to get the pixel data
         let image = self.cache.get_image(&mut fs, glyph.key).as_ref()?;
-        
+
         let is_color = matches!(image.content, cosmic_text::SwashContent::Color);
 
         Some(RasterizedGlyph {

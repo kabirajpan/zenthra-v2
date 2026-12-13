@@ -2,7 +2,9 @@
 
 use crate::style_ext::BoxStyleExt;
 use crate::ui::{DrawCommand, RectDraw, TextDraw, Ui};
-use zenthra_core::{Background, Border, BoxStyle, Color, Id, Rect, Response, Role, SemanticNode, Styleable};
+use zenthra_core::{
+    Background, Border, BoxStyle, Color, Id, Rect, Response, Role, SemanticNode, Styleable,
+};
 use zenthra_render::RectInstance;
 
 pub struct RadioBuilder<'u, 'a, 'b, T: PartialEq + Clone> {
@@ -245,11 +247,12 @@ impl<'u, 'a, 'b, T: PartialEq + Clone> RadioBuilder<'u, 'a, 'b, T> {
     where
         F: FnMut() + 'a,
     {
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Click = event {
-                f();
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Click = event {
+                    f();
+                }
+            });
         self
     }
 
@@ -259,11 +262,12 @@ impl<'u, 'a, 'b, T: PartialEq + Clone> RadioBuilder<'u, 'a, 'b, T> {
         F: FnMut(&T) + 'a,
     {
         let val = self.value.clone();
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Click = event {
-                f(&val);
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Click = event {
+                    f(&val);
+                }
+            });
         self
     }
 
@@ -271,11 +275,12 @@ impl<'u, 'a, 'b, T: PartialEq + Clone> RadioBuilder<'u, 'a, 'b, T> {
     where
         F: FnMut(bool) + 'a,
     {
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Hover(hovered) = event {
-                f(*hovered);
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Hover(hovered) = event {
+                    f(*hovered);
+                }
+            });
         self
     }
 
@@ -297,7 +302,8 @@ impl<'u, 'a, 'b, T: PartialEq + Clone> RadioBuilder<'u, 'a, 'b, T> {
         let mut label_w = 0.0;
         let mut label_h = 0.0;
         if let Some(fs) = self.ui.font_system.as_ref() {
-            let mut adapter = zenthra_text::prelude::CosmicFontProvider::new_with_system(fs.clone());
+            let mut adapter =
+                zenthra_text::prelude::CosmicFontProvider::new_with_system(fs.clone());
             let options = zenthra_text::prelude::TextOptions::new().size(self.text_style.font_size);
             let buffer = adapter.shape(&self.label, &options);
             let (cw, ch) = buffer.content_size();
@@ -309,18 +315,22 @@ impl<'u, 'a, 'b, T: PartialEq + Clone> RadioBuilder<'u, 'a, 'b, T> {
         let total_h = box_h.max(label_h);
 
         // 2. Hit-testing
-        let (actual_ox, actual_oy, actual_w, actual_h) = if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
-            (
-                rect.origin.x + self.ui.offset_x,
-                rect.origin.y + self.ui.offset_y,
-                rect.size.width.max(total_w),
-                rect.size.height.max(total_h),
-            )
-        } else {
-            (x + self.ui.offset_x, y + self.ui.offset_y, total_w, total_h)
-        };
+        let (actual_ox, actual_oy, actual_w, actual_h) =
+            if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
+                (
+                    rect.origin.x + self.ui.offset_x,
+                    rect.origin.y + self.ui.offset_y,
+                    rect.size.width.max(total_w),
+                    rect.size.height.max(total_h),
+                )
+            } else {
+                (x + self.ui.offset_x, y + self.ui.offset_y, total_w, total_h)
+            };
 
-        let is_hovered = self.ui.is_hovered_min(self.id, actual_ox, actual_oy, actual_w, actual_h, 44.0) && !self.disabled;
+        let is_hovered = self
+            .ui
+            .is_hovered_min(self.id, actual_ox, actual_oy, actual_w, actual_h, 44.0)
+            && !self.disabled;
         let is_pressed = is_hovered && self.ui.mouse_down;
         let mut clicked = false;
 
@@ -328,25 +338,47 @@ impl<'u, 'a, 'b, T: PartialEq + Clone> RadioBuilder<'u, 'a, 'b, T> {
             self.ui.cursor_icon = crate::text::CursorIcon::Pointer;
         }
 
-        self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Hover(is_hovered));
+        self.ui
+            .dispatch_event(self.id, crate::ui::WidgetEvent::Hover(is_hovered));
 
         if self.ui.clicked && is_hovered {
             if !is_active {
                 *self.state = self.value.clone();
                 self.ui.needs_redraw = true;
                 clicked = true;
-                self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Click);
+                self.ui
+                    .dispatch_event(self.id, crate::ui::WidgetEvent::Click);
             }
         }
 
         // 3. Animation (Generic & Selection)
         let sel_target = if is_active { 1.0 } else { 0.0 };
-        let current_sel = *self.ui.interaction_state.entry(self.id).or_insert(sel_target);
+        let current_sel = *self
+            .ui
+            .interaction_state
+            .entry(self.id)
+            .or_insert(sel_target);
 
         let hover_id = Id::from_u64(self.id.raw().wrapping_add(1000000));
-        let eff_hover_scale = self.hover_state.as_ref().map(|h| h.scale).filter(|&s| (s - 1.0).abs() > 0.001).unwrap_or(self.hover_scale);
-        let eff_pressed_scale = self.active_state.as_ref().map(|a| a.scale).filter(|&s| (s - 1.0).abs() > 0.001).unwrap_or(self.pressed_scale);
-        let hover_target = if is_pressed { eff_pressed_scale } else if is_hovered { eff_hover_scale } else { 1.0 };
+        let eff_hover_scale = self
+            .hover_state
+            .as_ref()
+            .map(|h| h.scale)
+            .filter(|&s| (s - 1.0).abs() > 0.001)
+            .unwrap_or(self.hover_scale);
+        let eff_pressed_scale = self
+            .active_state
+            .as_ref()
+            .map(|a| a.scale)
+            .filter(|&s| (s - 1.0).abs() > 0.001)
+            .unwrap_or(self.pressed_scale);
+        let hover_target = if is_pressed {
+            eff_pressed_scale
+        } else if is_hovered {
+            eff_hover_scale
+        } else {
+            1.0
+        };
         let current_scale = *self.ui.interaction_state.entry(hover_id).or_insert(1.0);
 
         let mut final_sel = current_sel;
@@ -387,23 +419,18 @@ impl<'u, 'a, 'b, T: PartialEq + Clone> RadioBuilder<'u, 'a, 'b, T> {
         let active_ring_color = if is_active {
             self.dot_color
         } else {
-            self.style.border_color().unwrap_or(Color::rgb(0.4, 0.4, 0.4))
+            self.style
+                .border_color()
+                .unwrap_or(Color::rgb(0.4, 0.4, 0.4))
         };
         let mut r_color = active_ring_color;
         if self.disabled {
             r_color.a *= 0.5;
         }
 
-        let mut instance = self.style.build_rect_instance(
-            bx,
-            by,
-            base_w,
-            base_h,
-            None,
-            Some(r_color),
-            None,
-            1.0,
-        );
+        let mut instance =
+            self.style
+                .build_rect_instance(bx, by, base_w, base_h, None, Some(r_color), None, 1.0);
         instance.radius = radius;
         if is_hovered {
             instance.brightness = 1.2;
@@ -462,12 +489,17 @@ impl<'u, 'a, 'b, T: PartialEq + Clone> RadioBuilder<'u, 'a, 'b, T> {
 
         // 7. Register Semantic & Advance
         self.ui.register_semantic(
-            SemanticNode::new(self.id, Role::RadioButton, Rect::new(x, y, total_w, total_h))
-                .with_label(self.label.clone())
-                .with_value(if is_active { 1.0 } else { 0.0 }),
+            SemanticNode::new(
+                self.id,
+                Role::RadioButton,
+                Rect::new(x, y, total_w, total_h),
+            )
+            .with_label(self.label.clone())
+            .with_value(if is_active { 1.0 } else { 0.0 }),
         );
 
-        self.ui.record_layout(self.id, Rect::new(x, y, total_w, total_h));
+        self.ui
+            .record_layout(self.id, Rect::new(x, y, total_w, total_h));
         self.ui.advance(total_w, total_h, start_draw);
 
         Response {
@@ -501,13 +533,28 @@ mod tests {
         let mut choice = 1;
 
         let mut ui = Ui::new(
-            800, 600, 1.0, None, Vec::new(), None,
-            (0.0, 0.0), false,
-            &mut scroll_state, &mut cursor_state, &mut interaction_state,
-            None, None, false, false, 0.0,
-            &layout_cache, &mut next_layout_cache,
-            &screen_layout_cache, &mut next_screen_layout_cache,
-            &widget_window_map, &mut next_widget_window_map,
+            800,
+            600,
+            1.0,
+            None,
+            Vec::new(),
+            None,
+            (0.0, 0.0),
+            false,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            None,
+            None,
+            false,
+            false,
+            0.0,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &widget_window_map,
+            &mut next_widget_window_map,
             &image_sizes,
         );
 
@@ -522,7 +569,10 @@ mod tests {
         assert_eq!(ui.draws.len(), 3);
         if let DrawCommand::Rect(ring) = &ui.draws[0] {
             assert_eq!(ring.instance.size, [20.0, 20.0]);
-            assert_eq!(ring.instance.border_color, Color::rgb(0.2, 0.7, 1.0).to_array());
+            assert_eq!(
+                ring.instance.border_color,
+                Color::rgb(0.2, 0.7, 1.0).to_array()
+            );
             assert_eq!(ring.instance.shadow_color, [0.0, 0.0, 0.0, 0.3]);
         } else {
             panic!("Expected RectDraw for radio ring");

@@ -1,7 +1,7 @@
-use crate::ui::{Ui, DrawCommand, RectDraw};
-use zenthra_core::{Color, EdgeInsets, Id, Response, BoxStyle, Styleable};
-use zenthra_render::RectInstance;
 use crate::style_ext::BoxStyleExt;
+use crate::ui::{DrawCommand, RectDraw, Ui};
+use zenthra_core::{BoxStyle, Color, EdgeInsets, Id, Response, Styleable};
+use zenthra_render::RectInstance;
 
 pub struct SliderBuilder<'u, 'a, 'b> {
     pub ui: &'u mut Ui<'a>,
@@ -10,7 +10,7 @@ pub struct SliderBuilder<'u, 'a, 'b> {
     pub max: f32,
     pub step: Option<f32>,
     pub id: Id,
-    
+
     // Canonical BoxStyle for container
     pub style: BoxStyle,
     pub hover_state: Option<crate::macros::WidgetStateOverrides>,
@@ -134,7 +134,12 @@ impl<'u, 'a, 'b> SliderBuilder<'u, 'a, 'b> {
         self
     }
 
-    pub fn track_gradient(mut self, start: Color, end: Color, direction: zenthra_core::GradientDirection) -> Self {
+    pub fn track_gradient(
+        mut self,
+        start: Color,
+        end: Color,
+        direction: zenthra_core::GradientDirection,
+    ) -> Self {
         self.track_gradient = Some((start, end, direction));
         self
     }
@@ -178,7 +183,12 @@ impl<'u, 'a, 'b> SliderBuilder<'u, 'a, 'b> {
         self
     }
 
-    pub fn thumb_gradient(mut self, start: Color, end: Color, direction: zenthra_core::GradientDirection) -> Self {
+    pub fn thumb_gradient(
+        mut self,
+        start: Color,
+        end: Color,
+        direction: zenthra_core::GradientDirection,
+    ) -> Self {
         self.thumb_gradient = Some((start, end, direction));
         self
     }
@@ -194,11 +204,12 @@ impl<'u, 'a, 'b> SliderBuilder<'u, 'a, 'b> {
     where
         F: FnMut(f32) + 'a,
     {
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Change(crate::ui::EventValue::Float(val)) = event {
-                f(*val);
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Change(crate::ui::EventValue::Float(val)) = event {
+                    f(*val);
+                }
+            });
         self
     }
 
@@ -206,11 +217,12 @@ impl<'u, 'a, 'b> SliderBuilder<'u, 'a, 'b> {
     where
         F: FnMut(bool) + 'a,
     {
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Hover(hovered) = event {
-                f(*hovered);
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Hover(hovered) = event {
+                    f(*hovered);
+                }
+            });
         self
     }
 
@@ -225,65 +237,102 @@ impl<'u, 'a, 'b> SliderBuilder<'u, 'a, 'b> {
     pub fn show(self) -> Response {
         let x = self.ui.cursor_x;
         let y = self.ui.cursor_y;
-        
+
         // 1. Resolve Layout Sizes
-        let w = self.style.width.or(self.track_w).unwrap_or(self.ui.available_width.max(100.0));
-        let min_h = if cfg!(target_os = "android") { 40.0 } else { 20.0 };
+        let w = self
+            .style
+            .width
+            .or(self.track_w)
+            .unwrap_or(self.ui.available_width.max(100.0));
+        let min_h = if cfg!(target_os = "android") {
+            40.0
+        } else {
+            20.0
+        };
         let h = self.style.height.unwrap_or_else(|| {
             self.thumb_h.max(self.track_h).max(min_h) + self.style.padding.vertical()
         });
 
         // 2. Hit-testing Bounds
-        let (actual_ox, actual_oy, actual_w, actual_h) = if let Some(screen_rect) = self.ui.screen_layout_cache.get(&self.id) {
-            (
-                screen_rect.origin.x,
-                screen_rect.origin.y,
-                if screen_rect.size.width > 0.0 { screen_rect.size.width } else { w },
-                if screen_rect.size.height > 0.0 { screen_rect.size.height } else { h }
-            )
-        } else if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
-            (
-                rect.origin.x + self.ui.offset_x,
-                rect.origin.y + self.ui.offset_y,
-                if rect.size.width > 0.0 { rect.size.width } else { w },
-                if rect.size.height > 0.0 { rect.size.height } else { h }
-            )
-        } else {
-            (x + self.ui.offset_x, y + self.ui.offset_y, w, h)
-        };
+        let (actual_ox, actual_oy, actual_w, actual_h) =
+            if let Some(screen_rect) = self.ui.screen_layout_cache.get(&self.id) {
+                (
+                    screen_rect.origin.x,
+                    screen_rect.origin.y,
+                    if screen_rect.size.width > 0.0 {
+                        screen_rect.size.width
+                    } else {
+                        w
+                    },
+                    if screen_rect.size.height > 0.0 {
+                        screen_rect.size.height
+                    } else {
+                        h
+                    },
+                )
+            } else if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
+                (
+                    rect.origin.x + self.ui.offset_x,
+                    rect.origin.y + self.ui.offset_y,
+                    if rect.size.width > 0.0 {
+                        rect.size.width
+                    } else {
+                        w
+                    },
+                    if rect.size.height > 0.0 {
+                        rect.size.height
+                    } else {
+                        h
+                    },
+                )
+            } else {
+                (x + self.ui.offset_x, y + self.ui.offset_y, w, h)
+            };
 
-        let is_hovered = self.ui.is_hovered(self.id, actual_ox, actual_oy, actual_w, actual_h);
+        let is_hovered = self
+            .ui
+            .is_hovered(self.id, actual_ox, actual_oy, actual_w, actual_h);
         let mut clicked = false;
         let mut changed = false;
 
-        self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Hover(is_hovered));
+        self.ui
+            .dispatch_event(self.id, crate::ui::WidgetEvent::Hover(is_hovered));
 
         // --- Interaction Logic ---
         let track_w_hit = actual_w - self.style.padding.horizontal();
         let track_x_start_hit = actual_ox + self.style.padding.left;
-        
-        let is_active = self.ui.active_drag.as_ref().map(|d| d.id == self.id).unwrap_or(false);
+
+        let is_active = self
+            .ui
+            .active_drag
+            .as_ref()
+            .map(|d| d.id == self.id)
+            .unwrap_or(false);
 
         if is_hovered || is_active {
             self.ui.cursor_icon = crate::text::CursorIcon::Pointer;
         }
 
-        let should_start_drag = (self.ui.mouse_down || self.ui.clicked) && is_hovered && self.ui.can_interact(self.id);
+        let should_start_drag =
+            (self.ui.mouse_down || self.ui.clicked) && is_hovered && self.ui.can_interact(self.id);
         if should_start_drag || is_active {
             if track_w_hit > 0.0 {
                 let relative_mouse_x = self.ui.mouse_x - track_x_start_hit;
                 let new_percent = (relative_mouse_x / track_w_hit).clamp(0.0, 1.0);
-                
+
                 let mut new_val = self.min + new_percent * (self.max - self.min);
                 if let Some(s) = self.step {
                     new_val = (new_val / s).round() * s;
                 }
-                
+
                 if (*self.value - new_val).abs() > 0.001 {
                     *self.value = new_val;
                     changed = true;
                     self.ui.needs_redraw = true;
-                    self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Change(crate::ui::EventValue::Float(new_val)));
+                    self.ui.dispatch_event(
+                        self.id,
+                        crate::ui::WidgetEvent::Change(crate::ui::EventValue::Float(new_val)),
+                    );
                 }
             }
 
@@ -293,12 +342,13 @@ impl<'u, 'a, 'b> SliderBuilder<'u, 'a, 'b> {
                 self.ui.active_drag = Some(crate::ui::ScrollDrag {
                     id: self.id,
                     start_mouse: self.ui.mouse_x,
-                    start_scroll: 0.0, 
+                    start_scroll: 0.0,
                 });
-                self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Click);
+                self.ui
+                    .dispatch_event(self.id, crate::ui::WidgetEvent::Click);
             }
         }
-        
+
         if is_active && !self.ui.mouse_down {
             self.ui.active_drag = None;
             if self.ui.is_active(self.id) {
@@ -312,8 +362,16 @@ impl<'u, 'a, 'b> SliderBuilder<'u, 'a, 'b> {
         let track_w = w - self.style.padding.horizontal();
 
         // 0. Background
-        let active_overrides = if is_active { self.active_state.as_ref() } else { None };
-        let hover_overrides = if is_hovered { self.hover_state.as_ref() } else { None };
+        let active_overrides = if is_active {
+            self.active_state.as_ref()
+        } else {
+            None
+        };
+        let hover_overrides = if is_hovered {
+            self.hover_state.as_ref()
+        } else {
+            None
+        };
 
         let effective_bg = active_overrides
             .and_then(|o| o.style.bg.as_ref())
@@ -365,19 +423,22 @@ impl<'u, 'a, 'b> SliderBuilder<'u, 'a, 'b> {
                     self.track_radius[1],
                     self.track_radius[0],
                 ],
-                shadow_color: self.track_shadow_color.map(|c| c.to_array()).unwrap_or([0.0; 4]),
+                shadow_color: self
+                    .track_shadow_color
+                    .map(|c| c.to_array())
+                    .unwrap_or([0.0; 4]),
                 shadow_offset: self.track_shadow_offset,
                 shadow_blur: self.track_shadow_blur,
                 opacity: 1.0,
                 ..Default::default()
-            }
+            },
         }));
 
         // 2. Thumb
         let percent = ((*self.value - self.min) / (self.max - self.min)).clamp(0.0, 1.0);
         let thumb_x = track_x_start + percent * track_w - self.thumb_w / 2.0;
         let thumb_y = y + (h - self.thumb_h) / 2.0;
-        
+
         let mut brightness = 1.0;
         if is_active {
             brightness = 1.3;
@@ -406,25 +467,33 @@ impl<'u, 'a, 'b> SliderBuilder<'u, 'a, 'b> {
                     self.thumb_radius[0],
                 ],
                 brightness,
-                shadow_color: self.thumb_shadow_color.map(|c| c.to_array()).unwrap_or([0.0; 4]),
+                shadow_color: self
+                    .thumb_shadow_color
+                    .map(|c| c.to_array())
+                    .unwrap_or([0.0; 4]),
                 shadow_offset: self.thumb_shadow_offset,
                 shadow_blur: self.thumb_shadow_blur,
                 opacity: 1.0,
                 ..Default::default()
-            }
+            },
         }));
 
         // 3. Metadata
         self.ui.register_semantic(
-            zenthra_core::SemanticNode::new(self.id, zenthra_core::Role::Slider, zenthra_core::Rect::new(x, y, w, h))
-                .with_value(*self.value)
-                .with_min_value(self.min)
-                .with_max_value(self.max)
+            zenthra_core::SemanticNode::new(
+                self.id,
+                zenthra_core::Role::Slider,
+                zenthra_core::Rect::new(x, y, w, h),
+            )
+            .with_value(*self.value)
+            .with_min_value(self.min)
+            .with_max_value(self.max),
         );
 
-        self.ui.record_layout(self.id, zenthra_core::Rect::new(x, y, w, h));
+        self.ui
+            .record_layout(self.id, zenthra_core::Rect::new(x, y, w, h));
         self.ui.advance(w, h, start_draw);
-        
+
         Response {
             clicked,
             hovered: is_hovered,
@@ -458,30 +527,64 @@ mod tests {
         // 1. Default Slider without container decoration: 2 draws (track, thumb)
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
             ui.slider(&mut val, "test_slider").width(200.0).show();
-            assert_eq!(ui.draws.len(), 2, "Default slider should emit Track and Thumb");
+            assert_eq!(
+                ui.draws.len(),
+                2,
+                "Default slider should emit Track and Thumb"
+            );
         }
 
         // 2. Decorated Slider with border & shadow (bg=None): 3 draws (bg/border, track, thumb)
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -492,7 +595,11 @@ mod tests {
                 .shadow(Color::rgba(0.0, 0.0, 0.0, 0.4), 0.0, 2.0, 4.0)
                 .show();
 
-            assert_eq!(ui.draws.len(), 3, "Decorated slider must emit Background/Border quad");
+            assert_eq!(
+                ui.draws.len(),
+                3,
+                "Decorated slider must emit Background/Border quad"
+            );
             if let DrawCommand::Rect(rd) = &ui.draws[0] {
                 assert_eq!(rd.instance.color, Color::TRANSPARENT.to_array());
                 assert_eq!(rd.instance.border_width, 1.5);
@@ -507,13 +614,28 @@ mod tests {
         // 3. Decorated Slider with solid background
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -534,17 +656,33 @@ mod tests {
         // 4. Test Sibling Interaction states and Macro BoxStyle parity
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
-            let s = ui.slider(&mut val, "test_slider")
+            let s = ui
+                .slider(&mut val, "test_slider")
                 .width(220.0)
                 .height(30.0)
                 .margin_all(5.0)

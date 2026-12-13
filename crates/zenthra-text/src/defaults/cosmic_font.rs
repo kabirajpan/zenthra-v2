@@ -1,10 +1,10 @@
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-use cosmic_text::{Buffer, FontSystem, Metrics, Shaping};
 use crate::primitives::shaped_buffer::ShapedBuffer;
-use crate::traits::{FontProvider, FontMetrics};
+use crate::traits::{FontMetrics, FontProvider};
 use crate::types::options::TextOptions;
 use crate::types::shaped_glyph::ShapedGlyph;
+use cosmic_text::{Buffer, FontSystem, Metrics, Shaping};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 struct ZenthraFallback;
 
@@ -60,12 +60,18 @@ impl CosmicFontProvider {
             ZenthraFallback,
         )));
         let buffer = Buffer::new(&mut font_system.lock().unwrap(), Metrics::new(16.0, 20.0));
-        Self { font_system, buffer }
+        Self {
+            font_system,
+            buffer,
+        }
     }
 
     pub fn new_with_system(font_system: Arc<Mutex<FontSystem>>) -> Self {
         let buffer = Buffer::new(&mut font_system.lock().unwrap(), Metrics::new(16.0, 20.0));
-        Self { font_system, buffer }
+        Self {
+            font_system,
+            buffer,
+        }
     }
 
     pub fn set_layout_size(&mut self, width: f32, height: f32) {
@@ -74,7 +80,7 @@ impl CosmicFontProvider {
 
     pub fn shape(&mut self, text: &str, options: &TextOptions) -> ShapedBuffer {
         let mut fs = self.font_system.lock().unwrap();
-        
+
         // Apply metrics and wrap mode from options
         let font_size = options.font_size;
         let line_height = if options.line_height > 3.0 {
@@ -82,8 +88,9 @@ impl CosmicFontProvider {
         } else {
             font_size * options.line_height
         };
-        self.buffer.set_metrics(Metrics::new(font_size, line_height));
-        
+        self.buffer
+            .set_metrics(Metrics::new(font_size, line_height));
+
         let wrap = match options.wrap {
             crate::types::options::TextWrap::Word => cosmic_text::Wrap::WordOrGlyph,
             crate::types::options::TextWrap::Character => cosmic_text::Wrap::Glyph,
@@ -98,9 +105,13 @@ impl CosmicFontProvider {
         }
 
         let mut final_text = text.to_string();
-        if options.ellipsis && options.max_width.is_some() && options.wrap == crate::types::options::TextWrap::None {
+        if options.ellipsis
+            && options.max_width.is_some()
+            && options.wrap == crate::types::options::TextWrap::None
+        {
             let max_w = options.max_width.unwrap();
-            self.buffer.set_text(text, &options.as_attrs(), Shaping::Advanced, None);
+            self.buffer
+                .set_text(text, &options.as_attrs(), Shaping::Advanced, None);
             self.buffer.shape_until_scroll(&mut fs, false);
             let mut original_w = 0.0f32;
             for run in self.buffer.layout_runs() {
@@ -116,7 +127,8 @@ impl CosmicFontProvider {
                 while low <= high {
                     let mid = (low + high) / 2;
                     let test_str = format!("{}...", &chars[0..mid].iter().collect::<String>());
-                    self.buffer.set_text(&test_str, &options.as_attrs(), Shaping::Advanced, None);
+                    self.buffer
+                        .set_text(&test_str, &options.as_attrs(), Shaping::Advanced, None);
                     self.buffer.shape_until_scroll(&mut fs, false);
                     let mut test_w = 0.0f32;
                     for run in self.buffer.layout_runs() {
@@ -142,15 +154,18 @@ impl CosmicFontProvider {
             }
         }
 
-        self.buffer.set_text(&final_text, &options.as_attrs(), Shaping::Advanced, None);
-        
+        self.buffer
+            .set_text(&final_text, &options.as_attrs(), Shaping::Advanced, None);
+
         // Apply alignment before final layout
         if let Some(alignment) = options.align {
             let align = match alignment {
                 crate::types::options::HorizontalAlignment::Left => cosmic_text::Align::Left,
                 crate::types::options::HorizontalAlignment::Center => cosmic_text::Align::Center,
                 crate::types::options::HorizontalAlignment::Right => cosmic_text::Align::Right,
-                crate::types::options::HorizontalAlignment::Justified => cosmic_text::Align::Justified,
+                crate::types::options::HorizontalAlignment::Justified => {
+                    cosmic_text::Align::Justified
+                }
             };
             for line in self.buffer.lines.iter_mut() {
                 line.set_align(Some(align));
@@ -160,8 +175,8 @@ impl CosmicFontProvider {
         self.buffer.shape_until_scroll(&mut fs, false);
 
         let metrics = self.buffer.metrics();
-        
-        // Use the natural baseline of the first run as our anchor. 
+
+        // Use the natural baseline of the first run as our anchor.
         // This keeps single-line Inputs "perfect".
         let mut anchor_y = metrics.font_size as f32;
         if let Some(first_run) = self.buffer.layout_runs().next() {
@@ -184,7 +199,10 @@ impl CosmicFontProvider {
         for run in self.buffer.layout_runs() {
             // Fill gaps for empty paragraphs BEFORE the current run's paragraph
             while next_paragraph_i < run.line_i {
-                let start_cluster = paragraph_offsets.get(next_paragraph_i).cloned().unwrap_or(0);
+                let start_cluster = paragraph_offsets
+                    .get(next_paragraph_i)
+                    .cloned()
+                    .unwrap_or(0);
                 let grid_y = anchor_y + (visual_line_i as f32 * metrics.line_height as f32);
 
                 lines.push(crate::types::line::LineInfo {
@@ -209,7 +227,11 @@ impl CosmicFontProvider {
                 start_cluster,
             });
 
-            let sf = if options.scale_factor > 0.0 { options.scale_factor } else { 1.0 };
+            let sf = if options.scale_factor > 0.0 {
+                options.scale_factor
+            } else {
+                1.0
+            };
             for glyph in run.glyphs {
                 max_width = max_width.max(glyph.x + glyph.w);
                 let physical = glyph.physical((0.0, 0.0), sf);
@@ -218,7 +240,7 @@ impl CosmicFontProvider {
                     cluster: paragraph_offset + glyph.start,
                     x: glyph.x,
                     // Force the glyph to sit on our absolute grid baseline
-                    y: grid_y + glyph.y, 
+                    y: grid_y + glyph.y,
                     width: glyph.w,
                     height: 0.0,
                     physical_x: physical.x,
@@ -234,7 +256,10 @@ impl CosmicFontProvider {
         // Fill trailing gaps (Empty lines at the end)
         while next_paragraph_i < self.buffer.lines.len() {
             let grid_y = anchor_y + (visual_line_i as f32 * metrics.line_height as f32);
-            let start_cluster = paragraph_offsets.get(next_paragraph_i).cloned().unwrap_or(0);
+            let start_cluster = paragraph_offsets
+                .get(next_paragraph_i)
+                .cloned()
+                .unwrap_or(0);
             lines.push(crate::types::line::LineInfo {
                 x: 0.0,
                 y: grid_y,
@@ -250,11 +275,19 @@ impl CosmicFontProvider {
     }
 
     pub fn load_font(&mut self, data: Vec<u8>) {
-        self.font_system.lock().unwrap().db_mut().load_font_data(data);
+        self.font_system
+            .lock()
+            .unwrap()
+            .db_mut()
+            .load_font_data(data);
     }
 
     pub fn load_font_path(&mut self, path: &Path) -> std::io::Result<()> {
-        self.font_system.lock().unwrap().db_mut().load_font_file(path)
+        self.font_system
+            .lock()
+            .unwrap()
+            .db_mut()
+            .load_font_file(path)
     }
 }
 
@@ -301,7 +334,7 @@ mod tests {
         let font_system = Arc::new(Mutex::new(FontSystem::new()));
         let mut provider = CosmicFontProvider::new_with_system(font_system);
         let error_text = r#"Agent error: Gemini api error: 429 Too Many Requests: { "error": { "code": 429, "message": "Resource has been exhausted (e.g. check quota).", "status": "RESOURCE_EXHAUSTED", "details": [ { "@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [ { "subject": "project:12345", "description": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier" } ] } ] } }"#;
-        
+
         let mut opts = TextOptions::default();
         opts.font_size = 11.0;
         opts.line_height = 1.65;

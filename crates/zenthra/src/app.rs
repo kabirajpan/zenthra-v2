@@ -1,5 +1,7 @@
 use zenthra_platform::app::{App as PlatformApp, Frame};
-use zenthra_render::{RectPipeline, BlurPipeline, BlurScratch, BlitPipeline, run_kawase_blur, run_kawase_backdrop};
+use zenthra_render::{
+    run_kawase_backdrop, run_kawase_blur, BlitPipeline, BlurPipeline, BlurScratch, RectPipeline,
+};
 use zenthra_text::prelude::*;
 use zenthra_widgets::ui::DrawCommand;
 use zenthra_widgets::Ui;
@@ -16,6 +18,7 @@ pub struct CustomRenderContext<'a> {
     pub scissor_px: [u32; 4],
     pub scale_factor: f32,
     pub elapsed_s: f32,
+    pub gpu_generation: u64,
     pub payload: &'a dyn std::any::Any,
 }
 
@@ -89,7 +92,12 @@ impl App {
         self.platform = self.platform.icon(icon);
         self
     }
-    pub fn icon_from_rgba(mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<Self, winit::window::BadIcon> {
+    pub fn icon_from_rgba(
+        mut self,
+        rgba: Vec<u8>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, winit::window::BadIcon> {
         let icon = winit::window::Icon::from_rgba(rgba, width, height)?;
         self.platform = self.platform.icon(icon);
         Ok(self)
@@ -187,16 +195,22 @@ impl App {
         let render_move_state = mouse_move_state;
         let mut rect_pipeline: Option<RectPipeline> = None;
         let mut image_pipeline: Option<zenthra_render::ImagePipeline> = None;
-        let mut blur_pipeline:  Option<BlurPipeline> = None;
-        let mut blit_pipeline:  Option<BlitPipeline> = None;
-        let mut blur_scratch:   Option<BlurScratch> = None;
+        let mut blur_pipeline: Option<BlurPipeline> = None;
+        let mut blit_pipeline: Option<BlitPipeline> = None;
+        let mut blur_scratch: Option<BlurScratch> = None;
         let mut texture_cache: std::collections::HashMap<
             zenthra_core::ImageSource,
             (std::sync::Arc<wgpu::BindGroup>, u32, u32),
         > = std::collections::HashMap::new();
         let mut stream_textures: std::collections::HashMap<
             u64,
-            (wgpu::Texture, std::sync::Arc<wgpu::BindGroup>, u32, u32, u64),
+            (
+                wgpu::Texture,
+                std::sync::Arc<wgpu::BindGroup>,
+                u32,
+                u32,
+                u64,
+            ),
         > = std::collections::HashMap::new();
         let mut image_sizes: std::collections::HashMap<zenthra_core::ImageSource, (u32, u32)> =
             std::collections::HashMap::new();
@@ -228,10 +242,8 @@ impl App {
             zenthra_core::Id,
             zenthra_core::Rect,
         > = std::collections::HashMap::new();
-        let mut widget_window_map: std::collections::HashMap<
-            zenthra_core::Id,
-            zenthra_core::Id,
-        > = std::collections::HashMap::new();
+        let mut widget_window_map: std::collections::HashMap<zenthra_core::Id, zenthra_core::Id> =
+            std::collections::HashMap::new();
         let mut prev_active_overlays: Vec<zenthra_core::Id> = Vec::new();
         let start_time = std::time::Instant::now();
 
@@ -243,10 +255,9 @@ impl App {
         let custom_renderers_list = std::mem::take(&mut self.custom_renderers);
         let mut custom_renderers_map: std::collections::HashMap<&'static str, CustomRenderHook> =
             custom_renderers_list.into_iter().collect();
-        let mut custom_pipelines: std::collections::HashMap<
-            &'static str,
-            wgpu::RenderPipeline,
-        > = std::collections::HashMap::new();
+        let mut custom_pipelines: std::collections::HashMap<&'static str, wgpu::RenderPipeline> =
+            std::collections::HashMap::new();
+        let mut active_gpu_gen: u64 = 0;
 
         let is_transparent = self.platform.is_transparent();
         let backdrop_tint = self.backdrop_tint;
@@ -254,11 +265,27 @@ impl App {
         let backdrop_filter = self.backdrop_filter.clone();
         self.platform = self.platform.with_ui(move |frame: &mut Frame| {
             let elapsed = start_time.elapsed().as_secs_f32();
+            let cur_gpu_gen = frame.window.gpu.generation;
+            if active_gpu_gen != 0 && cur_gpu_gen != active_gpu_gen {
+                rect_pipeline = None;
+                image_pipeline = None;
+                blur_pipeline = None;
+                blit_pipeline = None;
+                blur_scratch = None;
+                zentype = None;
+                texture_cache.clear();
+                stream_textures.clear();
+                image_sizes.clear();
+                texture_lru.clear();
+                loading_textures.clear();
+                custom_pipelines.clear();
+            }
+            active_gpu_gen = cur_gpu_gen;
             let device = frame.window.gpu.device.clone();
             let queue = &frame.window.gpu.queue;
             let config = &frame.window.gpu.config;
-            let width = frame.window.width();
-            let height = frame.window.height();
+            let width = frame.window.width().max(1);
+            let height = frame.window.height().max(1);
             let sf = frame.scale_factor() as f32;
             let mut next_layout_cache = std::collections::HashMap::new();
             let mut next_screen_layout_cache = std::collections::HashMap::new();
@@ -604,8 +631,13 @@ impl App {
 
                 // ── Acquire surface + encoder ─────────────────────────────────
                 let surface_texture = match frame.window.gpu.surface.get_current_texture() {
-                    wgpu::CurrentSurfaceTexture::Success(t) => t,
-                    _ => return false,
+                    wgpu::CurrentSurfaceTexture::Success(t)
+                    | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+                    wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                        frame.window.gpu.surface.configure(&device, config);
+                        return true;
+                    }
+                    _ => return true,
                 };
                 let view = surface_texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
                 let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Zenthra Frame") });
@@ -1322,6 +1354,7 @@ impl App {
                                             ],
                                             scale_factor: sf,
                                             elapsed_s: elapsed,
+                                            gpu_generation: cur_gpu_gen,
                                             payload: cr.payload.as_ref(),
                                         });
                                     }
@@ -1388,7 +1421,9 @@ impl App {
 
             {
                 let mut s = render_move_state.borrow_mut();
-                s.screen_layout_cache = screen_layout_cache.clone();
+                if !ui_mouse_down && active_drag.is_none() {
+                    s.screen_layout_cache = screen_layout_cache.clone();
+                }
                 s.last_rendered_mouse = Some(mouse_pos);
                 s.has_active_drag = active_drag.is_some();
                 s.is_mouse_down = ui_mouse_down;

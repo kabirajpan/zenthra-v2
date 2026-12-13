@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 // Remove unused CacheKey
-use etagere::{AtlasAllocator, size2};
 use crate::traits::atlas::Atlas;
-use crate::types::glyph::{GlyphKey, AtlasEntry};
+use crate::types::glyph::{AtlasEntry, GlyphKey};
+use etagere::{size2, AtlasAllocator};
 
 /// A high-performance GPU texture atlas using the `etagere` allocator.
 pub struct ZentypeAtlas {
@@ -51,7 +51,11 @@ impl ZentypeAtlas {
 }
 
 impl Atlas for ZentypeAtlas {
-    fn get_or_insert(&mut self, key: GlyphKey, glyph: &crate::types::glyph::RasterizedGlyph) -> AtlasEntry {
+    fn get_or_insert(
+        &mut self,
+        key: GlyphKey,
+        glyph: &crate::types::glyph::RasterizedGlyph,
+    ) -> AtlasEntry {
         // 1. Check if already cached
         if let Some(entry) = self.cached.get(&key) {
             return *entry;
@@ -70,13 +74,15 @@ impl Atlas for ZentypeAtlas {
         // 4. If it still fails, just return an empty entry (too big for atlas)
         let allocation = match allocation {
             Some(a) => a,
-            None => return AtlasEntry {
-                uv_pos: [0.0, 0.0],
-                uv_size: [0.0, 0.0],
-                pixel_size: [glyph.width as f32, glyph.height as f32],
-                pixel_offset: [glyph.left as f32, glyph.top as f32],
-                is_color: glyph.is_color,
-            },
+            None => {
+                return AtlasEntry {
+                    uv_pos: [0.0, 0.0],
+                    uv_size: [0.0, 0.0],
+                    pixel_size: [glyph.width as f32, glyph.height as f32],
+                    pixel_offset: [glyph.left as f32, glyph.top as f32],
+                    is_color: glyph.is_color,
+                }
+            }
         };
 
         // 5. Calculate UVs
@@ -125,7 +131,6 @@ impl Atlas for ZentypeAtlas {
 
         entry
     }
-
 
     fn texture(&self) -> &wgpu::Texture {
         &self.texture

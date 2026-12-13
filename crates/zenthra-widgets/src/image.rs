@@ -1,10 +1,10 @@
+use crate::style_ext::BoxStyleExt;
 use crate::ui::{DrawCommand, ImageDraw, RectDraw, Ui};
 use zenthra_core::{
-    Background, Border, BoxStyle, EdgeInsets, Id, ImageSource, ObjectFit, Rect, Response,
-    Role, SemanticNode, Styleable,
+    Background, Border, BoxStyle, EdgeInsets, Id, ImageSource, ObjectFit, Rect, Response, Role,
+    SemanticNode, Styleable,
 };
 use zenthra_render::ImageInstance;
-use crate::style_ext::BoxStyleExt;
 
 /// An interactive, hardware-accelerated image widget supporting responsive scaling,
 /// object-fit modes, 3D perspective tilts, UV manipulation, and single-source `BoxStyle` styling.
@@ -228,7 +228,10 @@ impl<'u, 'a> ImageBuilder<'u, 'a> {
         let start_x = self.pos.map(|p| p.0).unwrap_or(self.ui.cursor_x);
         let start_y = self.pos.map(|p| p.1).unwrap_or(self.ui.cursor_y);
 
-        let (orig_w, orig_h) = self.ui.image_sizes.get(&self.source)
+        let (orig_w, orig_h) = self
+            .ui
+            .image_sizes
+            .get(&self.source)
             .map(|(w, h)| (*w as f32, *h as f32))
             .unwrap_or((100.0, 100.0));
 
@@ -251,17 +254,35 @@ impl<'u, 'a> ImageBuilder<'u, 'a> {
             }
         };
 
-        let mut w = if let Some(mw) = self.style.max_width { final_w.min(mw) } else { final_w };
-        let mut h = if let Some(mh) = self.style.max_height { final_h.min(mh) } else { final_h };
-        if let Some(min_w) = self.style.min_width { w = w.max(min_w); }
-        if let Some(min_h) = self.style.min_height { h = h.max(min_h); }
+        let mut w = if let Some(mw) = self.style.max_width {
+            final_w.min(mw)
+        } else {
+            final_w
+        };
+        let mut h = if let Some(mh) = self.style.max_height {
+            final_h.min(mh)
+        } else {
+            final_h
+        };
+        if let Some(min_w) = self.style.min_width {
+            w = w.max(min_w);
+        }
+        if let Some(min_h) = self.style.min_height {
+            h = h.max(min_h);
+        }
 
         let draw_start = self.ui.draws.len();
 
         let local_x = start_x + self.style.margin.left;
         let local_y = start_y + self.style.margin.top;
 
-        let is_hovered = self.ui.is_hovered(self.id, local_x + self.ui.offset_x, local_y + self.ui.offset_y, w, h);
+        let is_hovered = self.ui.is_hovered(
+            self.id,
+            local_x + self.ui.offset_x,
+            local_y + self.ui.offset_y,
+            w,
+            h,
+        );
         let is_pressed = is_hovered && self.ui.mouse_down;
         let clicked = self.ui.clicked && is_hovered;
 
@@ -337,7 +358,8 @@ impl<'u, 'a> ImageBuilder<'u, 'a> {
             bg_style.border = Border::None;
             bg_style.shadow_color = None;
             self.ui.draws.push(DrawCommand::Rect(RectDraw {
-                instance: bg_style.build_rect_instance(local_x, local_y, w, h, None, None, None, 1.0),
+                instance: bg_style
+                    .build_rect_instance(local_x, local_y, w, h, None, None, None, 1.0),
             }));
         }
 
@@ -443,7 +465,10 @@ impl<'u, 'a> ImageBuilder<'u, 'a> {
         self.ui.draws.push(DrawCommand::Image(ImageDraw {
             source: self.source.clone(),
             fit: self.fit,
-            internal_scale: [self.internal_scale[0] * scale_mult, self.internal_scale[1] * scale_mult],
+            internal_scale: [
+                self.internal_scale[0] * scale_mult,
+                self.internal_scale[1] * scale_mult,
+            ],
             internal_offset: self.internal_offset,
             instance: ImageInstance {
                 pos: [img_x, img_y],
@@ -461,18 +486,24 @@ impl<'u, 'a> ImageBuilder<'u, 'a> {
                 uv_rect,
                 bg_color: bg_color_arr,
                 rotation: self.rotation,
-                flip: [if self.flip_h { -1.0 } else { 1.0 }, if self.flip_v { -1.0 } else { 1.0 }],
+                flip: [
+                    if self.flip_h { -1.0 } else { 1.0 },
+                    if self.flip_v { -1.0 } else { 1.0 },
+                ],
             },
         }));
 
         let total_w = w + self.style.margin.horizontal();
         let total_h = h + self.style.margin.vertical();
 
-        self.ui.register_semantic(
-            SemanticNode::new(self.id, Role::Image, Rect::new(start_x, start_y, total_w, total_h))
-        );
+        self.ui.register_semantic(SemanticNode::new(
+            self.id,
+            Role::Image,
+            Rect::new(start_x, start_y, total_w, total_h),
+        ));
 
-        self.ui.record_layout(self.id, Rect::new(start_x, start_y, total_w, total_h));
+        self.ui
+            .record_layout(self.id, Rect::new(start_x, start_y, total_w, total_h));
 
         if self.pos.is_none() {
             self.ui.advance(total_w, total_h, draw_start);
@@ -495,9 +526,9 @@ impl<'u, 'a> ImageBuilder<'u, 'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::macros::{Style, Transform};
     use std::collections::HashMap;
     use zenthra_core::{Background, Border, Color, ImageSource};
-    use crate::macros::{Style, Transform};
 
     #[test]
     fn test_image_box_style_and_sibling_parity() {
@@ -513,17 +544,33 @@ mod tests {
         let img = HashMap::new();
 
         let mut ui = Ui::new(
-            800, 600, 1.0, None, Vec::new(), None,
-            (0.0, 0.0), false,
-            &mut scroll, &mut cursor, &mut inter,
-            None, None, false, false, 0.0,
-            &l_cache, &mut nl_cache,
-            &sl_cache, &mut nsl_cache,
-            &ww_map, &mut nww_map,
+            800,
+            600,
+            1.0,
+            None,
+            Vec::new(),
+            None,
+            (0.0, 0.0),
+            false,
+            &mut scroll,
+            &mut cursor,
+            &mut inter,
+            None,
+            None,
+            false,
+            false,
+            0.0,
+            &l_cache,
+            &mut nl_cache,
+            &sl_cache,
+            &mut nsl_cache,
+            &ww_map,
+            &mut nww_map,
             &img,
         );
 
-        let image = ui.image(ImageSource::Bytes(std::sync::Arc::from(&[][..])))
+        let image = ui
+            .image(ImageSource::Bytes(std::sync::Arc::from(&[][..])))
             .width(200.0)
             .height(150.0)
             .padding_all(4.0)
@@ -546,8 +593,14 @@ mod tests {
         assert_eq!(image.style.padding.top, 4.0);
         assert_eq!(image.style.margin.top, 8.0);
         assert_eq!(image.style.radius, [12.0; 4]);
-        assert_eq!(image.style.bg, Some(Background::Solid(Color::rgb(0.05, 0.05, 0.08))));
-        assert_eq!(image.style.border, Border::Solid(Color::rgb(0.3, 0.4, 0.5), 2.0));
+        assert_eq!(
+            image.style.bg,
+            Some(Background::Solid(Color::rgb(0.05, 0.05, 0.08)))
+        );
+        assert_eq!(
+            image.style.border,
+            Border::Solid(Color::rgb(0.3, 0.4, 0.5), 2.0)
+        );
         assert_eq!(image.style.opacity, 0.95);
         assert_eq!(image.fit, ObjectFit::Cover);
         assert_eq!(image.grayscale, 0.5);

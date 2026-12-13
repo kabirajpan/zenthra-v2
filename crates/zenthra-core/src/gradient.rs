@@ -66,94 +66,149 @@ pub trait IntoStops {
 impl<const N: usize> IntoStops for [Color; N] {
     fn into_stops(self) -> Vec<ColorStop> {
         if N <= 1 {
-            return self.iter().map(|&c| ColorStop { position: 0.0, color: c }).collect();
+            return self
+                .iter()
+                .map(|&c| ColorStop {
+                    position: 0.0,
+                    color: c,
+                })
+                .collect();
         }
-        self.iter().enumerate().map(|(i, &c)| {
-            ColorStop {
+        self.iter()
+            .enumerate()
+            .map(|(i, &c)| ColorStop {
                 position: i as f32 / (N - 1) as f32,
                 color: c,
-            }
-        }).collect()
+            })
+            .collect()
     }
 }
 
 impl<const N: usize> IntoStops for [(f32, Color); N] {
     fn into_stops(self) -> Vec<ColorStop> {
-        self.iter().map(|&(pos, c)| ColorStop { position: pos, color: c }).collect()
+        self.iter()
+            .map(|&(pos, c)| ColorStop {
+                position: pos,
+                color: c,
+            })
+            .collect()
     }
 }
 
 impl<const N: usize> IntoStops for [(f32, f32, f32); N] {
     fn into_stops(self) -> Vec<ColorStop> {
         if N <= 1 {
-            return self.iter().map(|&(r, g, b)| ColorStop { position: 0.0, color: Color::rgb(r, g, b) }).collect();
+            return self
+                .iter()
+                .map(|&(r, g, b)| ColorStop {
+                    position: 0.0,
+                    color: Color::rgb(r, g, b),
+                })
+                .collect();
         }
-        self.iter().enumerate().map(|(i, &(r, g, b))| {
-            ColorStop {
+        self.iter()
+            .enumerate()
+            .map(|(i, &(r, g, b))| ColorStop {
                 position: i as f32 / (N - 1) as f32,
                 color: Color::rgb(r, g, b),
-            }
-        }).collect()
+            })
+            .collect()
     }
 }
 
 impl<const N: usize> IntoStops for [[f32; 3]; N] {
     fn into_stops(self) -> Vec<ColorStop> {
         if N <= 1 {
-            return self.iter().map(|&[r, g, b]| ColorStop { position: 0.0, color: Color::rgb(r, g, b) }).collect();
+            return self
+                .iter()
+                .map(|&[r, g, b]| ColorStop {
+                    position: 0.0,
+                    color: Color::rgb(r, g, b),
+                })
+                .collect();
         }
-        self.iter().enumerate().map(|(i, &[r, g, b])| {
-            ColorStop {
+        self.iter()
+            .enumerate()
+            .map(|(i, &[r, g, b])| ColorStop {
                 position: i as f32 / (N - 1) as f32,
                 color: Color::rgb(r, g, b),
-            }
-        }).collect()
+            })
+            .collect()
     }
 }
 
 impl<const N: usize> IntoStops for [(f32, (f32, f32, f32)); N] {
     fn into_stops(self) -> Vec<ColorStop> {
-        self.iter().map(|&(pos, (r, g, b))| ColorStop { position: pos, color: Color::rgb(r, g, b) }).collect()
+        self.iter()
+            .map(|&(pos, (r, g, b))| ColorStop {
+                position: pos,
+                color: Color::rgb(r, g, b),
+            })
+            .collect()
     }
 }
 
 impl<const N: usize> IntoStops for [(f32, f32, f32, f32); N] {
     fn into_stops(self) -> Vec<ColorStop> {
         if N <= 1 {
-            return self.iter().map(|&(r, g, b, a)| ColorStop { position: 0.0, color: Color::rgba(r, g, b, a) }).collect();
+            return self
+                .iter()
+                .map(|&(r, g, b, a)| ColorStop {
+                    position: 0.0,
+                    color: Color::rgba(r, g, b, a),
+                })
+                .collect();
         }
-        self.iter().enumerate().map(|(i, &(r, g, b, a))| {
-            ColorStop {
+        self.iter()
+            .enumerate()
+            .map(|(i, &(r, g, b, a))| ColorStop {
                 position: i as f32 / (N - 1) as f32,
                 color: Color::rgba(r, g, b, a),
-            }
-        }).collect()
+            })
+            .collect()
     }
 }
 
 impl<const N: usize> IntoStops for [[f32; 4]; N] {
     fn into_stops(self) -> Vec<ColorStop> {
         if N <= 1 {
-            return self.iter().map(|&[r, g, b, a]| ColorStop { position: 0.0, color: Color::rgba(r, g, b, a) }).collect();
+            return self
+                .iter()
+                .map(|&[r, g, b, a]| ColorStop {
+                    position: 0.0,
+                    color: Color::rgba(r, g, b, a),
+                })
+                .collect();
         }
-        self.iter().enumerate().map(|(i, &[r, g, b, a])| {
-            ColorStop {
+        self.iter()
+            .enumerate()
+            .map(|(i, &[r, g, b, a])| ColorStop {
                 position: i as f32 / (N - 1) as f32,
                 color: Color::rgba(r, g, b, a),
-            }
-        }).collect()
+            })
+            .collect()
     }
 }
 
 impl<const N: usize> IntoStops for [(f32, (f32, f32, f32, f32)); N] {
     fn into_stops(self) -> Vec<ColorStop> {
-        self.iter().map(|&(pos, (r, g, b, a))| ColorStop { position: pos, color: Color::rgba(r, g, b, a) }).collect()
+        self.iter()
+            .map(|&(pos, (r, g, b, a))| ColorStop {
+                position: pos,
+                color: Color::rgba(r, g, b, a),
+            })
+            .collect()
     }
 }
 
 impl<const N: usize> IntoStops for [(f32, [f32; 4]); N] {
     fn into_stops(self) -> Vec<ColorStop> {
-        self.iter().map(|&(pos, [r, g, b, a])| ColorStop { position: pos, color: Color::rgba(r, g, b, a) }).collect()
+        self.iter()
+            .map(|&(pos, [r, g, b, a])| ColorStop {
+                position: pos,
+                color: Color::rgba(r, g, b, a),
+            })
+            .collect()
     }
 }
 
@@ -161,20 +216,32 @@ impl IntoStops for Vec<Color> {
     fn into_stops(self) -> Vec<ColorStop> {
         let n = self.len();
         if n <= 1 {
-            return self.into_iter().map(|c| ColorStop { position: 0.0, color: c }).collect();
+            return self
+                .into_iter()
+                .map(|c| ColorStop {
+                    position: 0.0,
+                    color: c,
+                })
+                .collect();
         }
-        self.into_iter().enumerate().map(|(i, c)| {
-            ColorStop {
+        self.into_iter()
+            .enumerate()
+            .map(|(i, c)| ColorStop {
                 position: i as f32 / (n - 1) as f32,
                 color: c,
-            }
-        }).collect()
+            })
+            .collect()
     }
 }
 
 impl IntoStops for Vec<(f32, Color)> {
     fn into_stops(self) -> Vec<ColorStop> {
-        self.into_iter().map(|(pos, c)| ColorStop { position: pos, color: c }).collect()
+        self.into_iter()
+            .map(|(pos, c)| ColorStop {
+                position: pos,
+                color: c,
+            })
+            .collect()
     }
 }
 
@@ -183,11 +250,15 @@ pub trait IntoAnchor {
 }
 
 impl IntoAnchor for (f32, f32) {
-    fn into_anchor(self) -> (f32, f32) { self }
+    fn into_anchor(self) -> (f32, f32) {
+        self
+    }
 }
 
 impl IntoAnchor for [f32; 2] {
-    fn into_anchor(self) -> (f32, f32) { (self[0], self[1]) }
+    fn into_anchor(self) -> (f32, f32) {
+        (self[0], self[1])
+    }
 }
 
 impl IntoAnchor for Align {

@@ -1,9 +1,9 @@
 use zenthra_text::prelude::*;
 pub use zenthra_text::prelude::{FontStyle, FontWeight, TextWrap};
 // use zenthra_text::traits::FontProvider;
+use crate::style_ext::BoxStyleExt;
 use crate::ui::{DrawCommand, OverlayRectDraw, TextDraw, Ui};
 use zenthra_core::{Align, BoxStyle, Color, Id, Rect, Role, SemanticNode, Styleable};
-use crate::style_ext::BoxStyleExt;
 use zenthra_platform::event::PlatformEvent;
 
 pub struct TextBuilder<'u, 'a> {
@@ -170,14 +170,22 @@ impl<'u, 'a> TextBuilder<'u, 'a> {
         self.start_y += self.style.margin.top;
 
         let (w, h, buffer, start) = self.draw_and_measure();
-        
-        let (screen_x, screen_y, screen_w, screen_h) = if let Some(sr) = self.ui.screen_layout_cache.get(&self.id) {
-            (sr.origin.x, sr.origin.y, sr.size.width, sr.size.height)
-        } else {
-            (self.start_x + self.ui.offset_x, self.start_y + self.ui.offset_y, w, h)
-        };
 
-        let is_hovered = self.ui.is_hovered(self.id, screen_x, screen_y, screen_w, screen_h);
+        let (screen_x, screen_y, screen_w, screen_h) =
+            if let Some(sr) = self.ui.screen_layout_cache.get(&self.id) {
+                (sr.origin.x, sr.origin.y, sr.size.width, sr.size.height)
+            } else {
+                (
+                    self.start_x + self.ui.offset_x,
+                    self.start_y + self.ui.offset_y,
+                    w,
+                    h,
+                )
+            };
+
+        let is_hovered = self
+            .ui
+            .is_hovered(self.id, screen_x, screen_y, screen_w, screen_h);
         if self.selectable && is_hovered {
             self.ui.cursor_icon = CursorIcon::Text;
         }
@@ -198,8 +206,15 @@ impl<'u, 'a> TextBuilder<'u, 'a> {
                     let rel_y = self.ui.mouse_y - text_screen_y;
                     let idx = sb.index_at(rel_x, rel_y);
 
-                    let last_click_time = self.ui.interaction_state.get(&click_id).copied().unwrap_or(0.0);
-                    if self.ui.elapsed_time - last_click_time < 0.35 && self.ui.elapsed_time - last_click_time > 0.0 {
+                    let last_click_time = self
+                        .ui
+                        .interaction_state
+                        .get(&click_id)
+                        .copied()
+                        .unwrap_or(0.0);
+                    if self.ui.elapsed_time - last_click_time < 0.35
+                        && self.ui.elapsed_time - last_click_time > 0.0
+                    {
                         // Double click: select the full word under the cursor
                         let word_start = find_word_start(&self.content, idx);
                         let word_end = find_word_end(&self.content, idx);
@@ -217,11 +232,27 @@ impl<'u, 'a> TextBuilder<'u, 'a> {
                         self.ui.cursor_state.insert(cursor_id, idx);
                         self.ui.interaction_state.remove(&word_mode_id);
                     }
-                    self.ui.interaction_state.insert(click_id, self.ui.elapsed_time);
+                    self.ui
+                        .interaction_state
+                        .insert(click_id, self.ui.elapsed_time);
                     self.ui.interaction_state.insert(active_id, 1.0);
                     self.ui.needs_redraw = true;
-                } else if self.ui.mouse_down && self.ui.interaction_state.get(&active_id).copied().unwrap_or(0.0) > 0.5 {
-                    let is_word_mode = self.ui.interaction_state.get(&word_mode_id).copied().unwrap_or(0.0) > 0.5;
+                } else if self.ui.mouse_down
+                    && self
+                        .ui
+                        .interaction_state
+                        .get(&active_id)
+                        .copied()
+                        .unwrap_or(0.0)
+                        > 0.5
+                {
+                    let is_word_mode = self
+                        .ui
+                        .interaction_state
+                        .get(&word_mode_id)
+                        .copied()
+                        .unwrap_or(0.0)
+                        > 0.5;
                     let rel_x = self.ui.mouse_x - text_screen_x;
                     let rel_y = self.ui.mouse_y - text_screen_y;
                     let idx = sb.index_at(rel_x, rel_y);
@@ -235,7 +266,9 @@ impl<'u, 'a> TextBuilder<'u, 'a> {
                         if drag_word_end <= base_start {
                             self.ui.cursor_state.insert(cursor_id, drag_word_start);
                         } else {
-                            self.ui.cursor_state.insert(cursor_id, drag_word_end.max(base_end));
+                            self.ui
+                                .cursor_state
+                                .insert(cursor_id, drag_word_end.max(base_end));
                         }
                     } else {
                         self.ui.cursor_state.insert(cursor_id, idx);
@@ -254,11 +287,16 @@ impl<'u, 'a> TextBuilder<'u, 'a> {
                     self.ui.interaction_state.remove(&word_mode_id);
                 }
 
-                if let (Some(&anchor), Some(&cur_pos)) = (self.ui.cursor_state.get(&anchor_id), self.ui.cursor_state.get(&cursor_id)) {
+                if let (Some(&anchor), Some(&cur_pos)) = (
+                    self.ui.cursor_state.get(&anchor_id),
+                    self.ui.cursor_state.get(&cursor_id),
+                ) {
                     if anchor != cur_pos {
                         let sel_start = anchor.min(cur_pos);
                         let sel_end = anchor.max(cur_pos);
-                        let clip = self.clip_rect.unwrap_or([-100000.0, -100000.0, 2000000.0, 2000000.0]);
+                        let clip = self
+                            .clip_rect
+                            .unwrap_or([-100000.0, -100000.0, 2000000.0, 2000000.0]);
                         let font_size = self.text_style.font_size * self.ui.font_scale;
                         let line_height_factor = self.text_style.line_height;
                         let actual_line_height = if line_height_factor > 3.0 {
@@ -280,39 +318,54 @@ impl<'u, 'a> TextBuilder<'u, 'a> {
                                     if g.cluster >= sel_start && g.cluster < sel_end {
                                         let left = g.x;
                                         let right = g.x + g.width;
-                                        line_min_x = Some(line_min_x.map_or(left, |m: f32| m.min(left)));
-                                        line_max_x = Some(line_max_x.map_or(right, |m: f32| m.max(right)));
+                                        line_min_x =
+                                            Some(line_min_x.map_or(left, |m: f32| m.min(left)));
+                                        line_max_x =
+                                            Some(line_max_x.map_or(right, |m: f32| m.max(right)));
                                     }
                                 }
                             }
 
-                            if line_min_x.is_none() && line.start_cluster >= sel_start && line.start_cluster < sel_end {
+                            if line_min_x.is_none()
+                                && line.start_cluster >= sel_start
+                                && line.start_cluster < sel_end
+                            {
                                 line_min_x = Some(0.0);
                                 line_max_x = Some(font_size * 0.4);
                             }
 
                             if let (Some(x0), Some(x1)) = (line_min_x, line_max_x) {
                                 let sel_x = self.start_x + self.style.padding.left + x0;
-                                let sel_y = self.start_y + self.style.padding.top + (line.y - first_line_y);
+                                let sel_y =
+                                    self.start_y + self.style.padding.top + (line.y - first_line_y);
                                 let sel_w = (x1 - x0).max(3.0);
                                 let sel_h = actual_line_height;
 
-                                self.ui.draws.push(DrawCommand::OverlayRect(OverlayRectDraw {
-                                    x: sel_x,
-                                    y: sel_y,
-                                    width: sel_w,
-                                    height: sel_h,
-                                    color: Color::rgba(0.25, 0.50, 0.95, 0.35),
-                                    clip,
-                                }));
+                                self.ui
+                                    .draws
+                                    .push(DrawCommand::OverlayRect(OverlayRectDraw {
+                                        x: sel_x,
+                                        y: sel_y,
+                                        width: sel_w,
+                                        height: sel_h,
+                                        color: Color::rgba(0.25, 0.50, 0.95, 0.35),
+                                        clip,
+                                    }));
                             }
                         }
 
                         // Check Ctrl + C
-                        let is_ctrl_c = self.ui.input_events.iter().any(|e| matches!(e,
-                            PlatformEvent::KeyDown { key: winit::keyboard::KeyCode::KeyC }
-                        ));
-                        if is_ctrl_c && (is_hovered || self.ui.interaction_state.contains_key(&active_id)) {
+                        let is_ctrl_c = self.ui.input_events.iter().any(|e| {
+                            matches!(
+                                e,
+                                PlatformEvent::KeyDown {
+                                    key: winit::keyboard::KeyCode::KeyC
+                                }
+                            )
+                        });
+                        if is_ctrl_c
+                            && (is_hovered || self.ui.interaction_state.contains_key(&active_id))
+                        {
                             let safe_start = sel_start.min(self.content.len());
                             let safe_end = sel_end.min(self.content.len());
                             if safe_start < safe_end {
@@ -327,14 +380,22 @@ impl<'u, 'a> TextBuilder<'u, 'a> {
         }
 
         self.ui.register_semantic(
-            SemanticNode::new(self.id, Role::Label, Rect::new(self.start_x, self.start_y, w, h))
-                .with_label(self.content.clone())
+            SemanticNode::new(
+                self.id,
+                Role::Label,
+                Rect::new(self.start_x, self.start_y, w, h),
+            )
+            .with_label(self.content.clone()),
         );
 
         // Advance cursor and record draw range AFTER pushing OverlayRectDraw commands
         // so that the parent container's layout translation and scrolling apply to both!
-        self.ui.advance(w + self.style.margin.horizontal(), h + self.style.margin.vertical(), start);
-        
+        self.ui.advance(
+            w + self.style.margin.horizontal(),
+            h + self.style.margin.vertical(),
+            start,
+        );
+
         if self.render_mode.is_some() {
             self.ui.render_mode_stack.pop();
         }
@@ -351,50 +412,60 @@ impl<'u, 'a> TextBuilder<'u, 'a> {
     }
 
     pub fn draw_and_measure(&mut self) -> (f32, f32, Option<ShapedBuffer>, usize) {
-        let clip = self.clip_rect.unwrap_or([-100000.0, -100000.0, 2000000.0, 2000000.0]);
+        let clip = self
+            .clip_rect
+            .unwrap_or([-100000.0, -100000.0, 2000000.0, 2000000.0]);
 
         // Use explicitly set max_width if available, otherwise fallback to explicit width or container width
         let layout_width = self.style.max_width.unwrap_or_else(|| {
             if let Some(w) = self.style.width {
                 (w - self.style.padding.horizontal()).max(0.0)
             } else {
-                (self.ui.available_width - self.style.padding.horizontal() - self.style.margin.horizontal()).max(0.0)
+                (self.ui.available_width
+                    - self.style.padding.horizontal()
+                    - self.style.margin.horizontal())
+                .max(0.0)
             }
         });
 
         let (w, h, buffer) = if let Some(fs) = self.ui.font_system.as_ref() {
-             let mut adapter = CosmicFontProvider::new_with_system(fs.clone());
-             
-             let layout_height = self.style.max_height.unwrap_or(20000.0);
-             adapter.set_layout_size(layout_width, layout_height);
-             
-             let mut shape_opts = self.text_style.to_options(0.0, 0.0, self.ui.scale_factor, self.ui.font_scale);
-             shape_opts.max_width = Some(layout_width);
-             shape_opts.max_height = self.style.max_height;
-             shape_opts.min_width = self.style.min_width;
-             shape_opts.clip_rect = self.clip_rect;
+            let mut adapter = CosmicFontProvider::new_with_system(fs.clone());
 
-             let buffer = adapter.shape(&self.content, &shape_opts);
-             let (cw, ch) = buffer.size();
+            let layout_height = self.style.max_height.unwrap_or(20000.0);
+            adapter.set_layout_size(layout_width, layout_height);
 
-             // Important: record layout for next frame culling
-             let mut w = cw + self.style.padding.horizontal();
-             if let Some(explicit_w) = self.style.width {
-                 w = explicit_w;
-             } else if self.style.fill_x {
-                 w = (self.ui.max_x - self.start_x - self.style.margin.right).max(0.0);
-             } else if let Some(min_w) = self.style.min_width {
-                 if w < min_w { w = min_w; }
-             }
-             let mut h = ch + self.style.padding.vertical();
-             if let Some(explicit_h) = self.style.height {
-                 h = explicit_h;
-             } else if self.style.fill_y {
-                 h = (self.ui.max_y - self.start_y - self.style.margin.bottom).max(0.0);
-             }
-             self.ui.record_layout(self.id, Rect::new(self.start_x, self.start_y, w, h));
+            let mut shape_opts =
+                self.text_style
+                    .to_options(0.0, 0.0, self.ui.scale_factor, self.ui.font_scale);
+            shape_opts.max_width = Some(layout_width);
+            shape_opts.max_height = self.style.max_height;
+            shape_opts.min_width = self.style.min_width;
+            shape_opts.clip_rect = self.clip_rect;
 
-             (w, h, Some(buffer))
+            let buffer = adapter.shape(&self.content, &shape_opts);
+            let (cw, ch) = buffer.size();
+
+            // Important: record layout for next frame culling
+            let mut w = cw + self.style.padding.horizontal();
+            if let Some(explicit_w) = self.style.width {
+                w = explicit_w;
+            } else if self.style.fill_x {
+                w = (self.ui.max_x - self.start_x - self.style.margin.right).max(0.0);
+            } else if let Some(min_w) = self.style.min_width {
+                if w < min_w {
+                    w = min_w;
+                }
+            }
+            let mut h = ch + self.style.padding.vertical();
+            if let Some(explicit_h) = self.style.height {
+                h = explicit_h;
+            } else if self.style.fill_y {
+                h = (self.ui.max_y - self.start_y - self.style.margin.bottom).max(0.0);
+            }
+            self.ui
+                .record_layout(self.id, Rect::new(self.start_x, self.start_y, w, h));
+
+            (w, h, Some(buffer))
         } else {
             let w = self.style.width.unwrap_or(100.0);
             let h = self.style.height.unwrap_or(20.0);
@@ -425,7 +496,10 @@ impl<'u, 'a> TextBuilder<'u, 'a> {
 
         self.ui.draws.push(DrawCommand::Text(TextDraw {
             text: self.content.clone().into(),
-            pos: [self.start_x + self.style.padding.left, self.start_y + self.style.padding.top],
+            pos: [
+                self.start_x + self.style.padding.left,
+                self.start_y + self.style.padding.top,
+            ],
             options: text_opts,
             clip,
         }));
@@ -490,13 +564,28 @@ mod tests {
         // 1. Tag / Badge text from docs/api/container.md Section 3.5
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -508,12 +597,19 @@ mod tests {
                 .shadow(Color::rgba(0.0, 0.0, 0.0, 0.5), 0.0, 2.0, 4.0)
                 .show();
 
-            assert_eq!(ui.draws.len(), 2, "Expected 1 RectDraw background and 1 TextDraw");
+            assert_eq!(
+                ui.draws.len(),
+                2,
+                "Expected 1 RectDraw background and 1 TextDraw"
+            );
             match &ui.draws[0] {
                 DrawCommand::Rect(rect) => {
                     assert_eq!(rect.instance.color, Color::rgb(0.95, 0.65, 0.20).to_array());
                     assert_eq!(rect.instance.border_width, 1.0);
-                    assert_eq!(rect.instance.border_color, Color::rgb(1.0, 0.8, 0.4).to_array());
+                    assert_eq!(
+                        rect.instance.border_color,
+                        Color::rgb(1.0, 0.8, 0.4).to_array()
+                    );
                     assert_eq!(rect.instance.radius, [3.0, 3.0, 3.0, 3.0]);
                     assert_eq!(rect.instance.shadow_color, [0.0, 0.0, 0.0, 0.5]);
                 }
@@ -524,13 +620,28 @@ mod tests {
         // 2. Outline Badge (no bg or bg(None)), with explicit width
         {
             let mut ui2 = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -539,7 +650,11 @@ mod tests {
                 .border((Color::WHITE, 1.5))
                 .show();
 
-            assert_eq!(ui2.draws.len(), 2, "Outline badge should still emit RectDraw for the border");
+            assert_eq!(
+                ui2.draws.len(),
+                2,
+                "Outline badge should still emit RectDraw for the border"
+            );
             match &ui2.draws[0] {
                 DrawCommand::Rect(rect) => {
                     assert_eq!(rect.instance.color, Color::TRANSPARENT.to_array());
@@ -554,13 +669,28 @@ mod tests {
         // 3. Plain text should not emit a redundant RectDraw
         {
             let mut ui3 = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -571,15 +701,32 @@ mod tests {
 
         // 4. Test multiline text wrapping and ellipsis with font system
         {
-            let font_sys = std::sync::Arc::new(std::sync::Mutex::new(zenthra_text::prelude::FontSystem::new()));
+            let font_sys = std::sync::Arc::new(std::sync::Mutex::new(
+                zenthra_text::prelude::FontSystem::new(),
+            ));
             let mut ui4 = Ui::new(
-                800, 600, 1.0, Some(font_sys), Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                Some(font_sys),
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -626,27 +773,52 @@ mod tests {
         // 6. Test unified font styling and decoration macros
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
-            let t = ui.text("Hello Zenthra")
+            let t = ui
+                .text("Hello Zenthra")
                 .size(18.0)
                 .color(Color::BLUE)
                 .font_weight(700)
-                .decoration([crate::macros::TextDecoration::Underline, crate::macros::TextDecoration::Italic]);
+                .decoration([
+                    crate::macros::TextDecoration::Underline,
+                    crate::macros::TextDecoration::Italic,
+                ]);
 
             assert_eq!(t.text_style.font_size, 18.0);
             assert_eq!(t.text_style.color, Color::BLUE);
-            assert_eq!(t.text_style.font_weight, zenthra_text::prelude::FontWeight::Bold);
+            assert_eq!(
+                t.text_style.font_weight,
+                zenthra_text::prelude::FontWeight::Bold
+            );
             assert!(t.text_style.underline);
-            assert_eq!(t.text_style.font_style, zenthra_text::prelude::FontStyle::Italic);
+            assert_eq!(
+                t.text_style.font_style,
+                zenthra_text::prelude::FontStyle::Italic
+            );
         }
     }
 
@@ -662,18 +834,35 @@ mod tests {
         let widget_window_map = HashMap::new();
         let mut next_widget_window_map = HashMap::new();
         let image_sizes = HashMap::new();
-        let font_sys = std::sync::Arc::new(std::sync::Mutex::new(zenthra_text::prelude::FontSystem::new()));
+        let font_sys = std::sync::Arc::new(std::sync::Mutex::new(
+            zenthra_text::prelude::FontSystem::new(),
+        ));
 
         // Frame 1
         {
             let mut ui = Ui::new(
-                1050, 800, 1.0, Some(font_sys.clone()), Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                1050,
+                800,
+                1.0,
+                Some(font_sys.clone()),
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -708,10 +897,16 @@ mod tests {
             for (idx, d) in ui.draws.iter().enumerate() {
                 match d {
                     DrawCommand::Text(t) => {
-                        println!("F1 Draw {}: Text '{}' pos={:?} clip={:?}", idx, t.text, t.pos, t.clip);
+                        println!(
+                            "F1 Draw {}: Text '{}' pos={:?} clip={:?}",
+                            idx, t.text, t.pos, t.clip
+                        );
                     }
                     DrawCommand::Rect(r) => {
-                        println!("F1 Draw {}: Rect pos={:?} size={:?} clip={:?}", idx, r.instance.pos, r.instance.size, r.instance.clip_rect);
+                        println!(
+                            "F1 Draw {}: Rect pos={:?} size={:?} clip={:?}",
+                            idx, r.instance.pos, r.instance.size, r.instance.clip_rect
+                        );
                     }
                     _ => {}
                 }
@@ -729,13 +924,28 @@ mod tests {
 
         {
             let mut ui = Ui::new(
-                1050, 800, 1.0, Some(font_sys.clone()), Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                1050,
+                800,
+                1.0,
+                Some(font_sys.clone()),
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -769,10 +979,16 @@ mod tests {
             for (idx, d) in ui.draws.iter().enumerate() {
                 match d {
                     DrawCommand::Text(t) => {
-                        println!("F2 Draw {}: Text '{}' pos={:?} clip={:?}", idx, t.text, t.pos, t.clip);
+                        println!(
+                            "F2 Draw {}: Text '{}' pos={:?} clip={:?}",
+                            idx, t.text, t.pos, t.clip
+                        );
                     }
                     DrawCommand::Rect(r) => {
-                        println!("F2 Draw {}: Rect pos={:?} size={:?} clip={:?}", idx, r.instance.pos, r.instance.size, r.instance.clip_rect);
+                        println!(
+                            "F2 Draw {}: Rect pos={:?} size={:?} clip={:?}",
+                            idx, r.instance.pos, r.instance.size, r.instance.clip_rect
+                        );
                     }
                     _ => {}
                 }

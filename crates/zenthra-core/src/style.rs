@@ -279,7 +279,9 @@ pub struct BackdropFilter {
 
 impl BackdropFilter {
     pub fn new() -> Self {
-        Self { filters: Vec::new() }
+        Self {
+            filters: Vec::new(),
+        }
     }
 
     pub fn blur(mut self, radius: f32, kind: blur::Type) -> Self {
@@ -383,7 +385,12 @@ impl BoxStyle {
     /// Returns corner radii correctly mapped to GPU RectInstance order: [bl, br, tr, tl].
     #[inline]
     pub fn gpu_radius(&self) -> [f32; 4] {
-        [self.radius[3], self.radius[2], self.radius[1], self.radius[0]]
+        [
+            self.radius[3],
+            self.radius[2],
+            self.radius[1],
+            self.radius[0],
+        ]
     }
 
     /// Returns shadow color array: [r, g, b, a].
@@ -549,8 +556,6 @@ pub trait Styleable: Sized {
         self
     }
 
-
-
     fn width(mut self, w: f32) -> Self {
         self.box_style_mut().width = Some(w);
         self.box_style_mut().fill_x = false;
@@ -579,7 +584,6 @@ pub trait Styleable: Sized {
         self
     }
 
-
     fn max_width(mut self, w: f32) -> Self {
         self.box_style_mut().max_width = Some(w);
         self
@@ -601,7 +605,12 @@ pub trait Styleable: Sized {
     }
 
     fn padding(mut self, top: f32, right: f32, bottom: f32, left: f32) -> Self {
-        self.box_style_mut().padding = EdgeInsets { top, right, bottom, left };
+        self.box_style_mut().padding = EdgeInsets {
+            top,
+            right,
+            bottom,
+            left,
+        };
         self
     }
 
@@ -643,7 +652,12 @@ pub trait Styleable: Sized {
     }
 
     fn margin(mut self, top: f32, right: f32, bottom: f32, left: f32) -> Self {
-        self.box_style_mut().margin = EdgeInsets { top, right, bottom, left };
+        self.box_style_mut().margin = EdgeInsets {
+            top,
+            right,
+            bottom,
+            left,
+        };
         self
     }
 
@@ -684,5 +698,3 @@ pub trait Styleable: Sized {
         self
     }
 }
-
-

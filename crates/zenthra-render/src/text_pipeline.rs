@@ -175,11 +175,15 @@ impl TextPipeline {
     }
 
     pub fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
-        let Some(atlas_bg) = &self.atlas_bg else { return };
+        let Some(atlas_bg) = &self.atlas_bg else {
+            return;
+        };
         if self.instance_count == 0 {
             return;
         }
-        let Some(buf) = &self.instance_buffer else { return };
+        let Some(buf) = &self.instance_buffer else {
+            return;
+        };
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.uniform_bg, &[]);
         pass.set_bind_group(1, atlas_bg, &[]);

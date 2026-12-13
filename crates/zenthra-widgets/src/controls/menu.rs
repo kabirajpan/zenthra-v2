@@ -29,15 +29,25 @@ pub fn close_all_menus(ui: &mut Ui) {
     ui.interaction_state.insert(ACTIVE_MENU_KEY, 0.0);
     ui.interaction_state.insert(ACTIVE_SUBMENU_KEY, 0.0);
     for d in 0..20 {
-        ui.interaction_state.insert(Id::from_u64(DEEP_SUBMENU_BASE_KEY + d), 0.0);
+        ui.interaction_state
+            .insert(Id::from_u64(DEEP_SUBMENU_BASE_KEY + d), 0.0);
     }
 }
 
 fn get_theme_color(ui: &Ui, base_id: u64, default: Color) -> Color {
     let r = ui.interaction_state.get(&Id::from_u64(base_id)).copied();
-    let g = ui.interaction_state.get(&Id::from_u64(base_id + 1)).copied();
-    let b = ui.interaction_state.get(&Id::from_u64(base_id + 2)).copied();
-    let a = ui.interaction_state.get(&Id::from_u64(base_id + 3)).copied();
+    let g = ui
+        .interaction_state
+        .get(&Id::from_u64(base_id + 1))
+        .copied();
+    let b = ui
+        .interaction_state
+        .get(&Id::from_u64(base_id + 2))
+        .copied();
+    let a = ui
+        .interaction_state
+        .get(&Id::from_u64(base_id + 3))
+        .copied();
 
     if let (Some(r), Some(g), Some(b), Some(a)) = (r, g, b, a) {
         Color::rgba(r, g, b, a)
@@ -102,12 +112,7 @@ impl<'u, 'a> MenuBarBuilder<'u, 'a> {
             }
         };
 
-        let mut container = self
-            .ui
-            .container()
-            .fill_x()
-            .row()
-            .style(self.style.clone());
+        let mut container = self.ui.container().fill_x().row().style(self.style.clone());
 
         if container.style.bg.is_none() {
             container.style.bg = Some(default_bg);
@@ -261,7 +266,12 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
     }
 
     pub fn popup_padding(mut self, t: f32, r: f32, b: f32, l: f32) -> Self {
-        self.popup_style.padding = EdgeInsets { top: t, right: r, bottom: b, left: l };
+        self.popup_style.padding = EdgeInsets {
+            top: t,
+            right: r,
+            bottom: b,
+            left: l,
+        };
         self
     }
 
@@ -343,10 +353,18 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
             .unwrap_or(text_w + icon_extra_w + self.style.padding.horizontal());
         let mut h = self.style.height.unwrap_or(26.0);
 
-        if let Some(min_w) = self.style.min_width { w = w.max(min_w); }
-        if let Some(max_w) = self.style.max_width { w = w.min(max_w); }
-        if let Some(min_h) = self.style.min_height { h = h.max(min_h); }
-        if let Some(max_h) = self.style.max_height { h = h.min(max_h); }
+        if let Some(min_w) = self.style.min_width {
+            w = w.max(min_w);
+        }
+        if let Some(max_w) = self.style.max_width {
+            w = w.min(max_w);
+        }
+        if let Some(min_h) = self.style.min_height {
+            h = h.max(min_h);
+        }
+        if let Some(max_h) = self.style.max_height {
+            h = h.min(max_h);
+        }
 
         let (actual_ox, actual_oy, actual_w, actual_h) =
             if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
@@ -441,20 +459,20 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
             999999960,
             Color::rgb(224.0 / 255.0, 224.0 / 255.0, 224.0 / 255.0),
         );
-        let theme_bg_panel = get_theme_color(
-            self.ui,
-            999999940,
-            Color::rgb(0.10, 0.12, 0.17),
-        );
-        let theme_border = get_theme_color(
-            self.ui,
-            999999930,
-            Color::rgb(0.22, 0.26, 0.36),
-        );
+        let theme_bg_panel = get_theme_color(self.ui, 999999940, Color::rgb(0.10, 0.12, 0.17));
+        let theme_border = get_theme_color(self.ui, 999999930, Color::rgb(0.22, 0.26, 0.36));
 
         let is_active = is_currently_active || (is_hovered && self.ui.mouse_down);
-        let active_overrides = if is_active { self.active_state.as_ref() } else { None };
-        let hover_overrides = if is_hovered { self.hover_state.as_ref() } else { None };
+        let active_overrides = if is_active {
+            self.active_state.as_ref()
+        } else {
+            None
+        };
+        let hover_overrides = if is_hovered {
+            self.hover_state.as_ref()
+        } else {
+            None
+        };
 
         let fallback_bg = if self.style.bg.is_none() {
             if is_currently_active {
@@ -490,13 +508,23 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
         let effective_border_width = active_overrides
             .map(|o| o.style.border_width())
             .filter(|&bw| bw > 0.0)
-            .or_else(|| hover_overrides.map(|o| o.style.border_width()).filter(|&bw| bw > 0.0))
+            .or_else(|| {
+                hover_overrides
+                    .map(|o| o.style.border_width())
+                    .filter(|&bw| bw > 0.0)
+            })
             .unwrap_or_else(|| self.style.border_width());
 
         let eff_scale = if is_active {
-            active_overrides.map(|o| o.scale).filter(|&s| (s - 1.0).abs() > f32::EPSILON).unwrap_or(1.0)
+            active_overrides
+                .map(|o| o.scale)
+                .filter(|&s| (s - 1.0).abs() > f32::EPSILON)
+                .unwrap_or(1.0)
         } else if is_hovered {
-            hover_overrides.map(|o| o.scale).filter(|&s| (s - 1.0).abs() > f32::EPSILON).unwrap_or(1.0)
+            hover_overrides
+                .map(|o| o.scale)
+                .filter(|&s| (s - 1.0).abs() > f32::EPSILON)
+                .unwrap_or(1.0)
         } else {
             1.0
         };
@@ -508,7 +536,11 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
                 if self.text_style.color != Color::WHITE {
                     self.text_style.color
                 } else if is_currently_active || is_hovered {
-                    if is_light_theme { Color::rgb(0.1, 0.1, 0.15) } else { theme_accent }
+                    if is_light_theme {
+                        Color::rgb(0.1, 0.1, 0.15)
+                    } else {
+                        theme_accent
+                    }
                 } else if is_light_theme {
                     Color::rgb(0.1, 0.1, 0.15)
                 } else {
@@ -534,7 +566,10 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
         let text_start_x = if let Some(icon) = &self.icon {
             self.ui.draws.push(DrawCommand::Text(TextDraw {
                 text: icon.clone(),
-                pos: [x + self.style.padding.left, y + (h - self.text_style.font_size) / 2.0],
+                pos: [
+                    x + self.style.padding.left,
+                    y + (h - self.text_style.font_size) / 2.0,
+                ],
                 options: zenthra_text::prelude::TextOptions::new()
                     .size(self.text_style.font_size)
                     .color(effective_text_color),
@@ -554,9 +589,11 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
             clip: [x, y, w, h + 4.0],
         }));
 
-        self.ui.register_semantic(
-            SemanticNode::new(self.id, Role::Menu, Rect::new(x, y, w, h + 4.0)),
-        );
+        self.ui.register_semantic(SemanticNode::new(
+            self.id,
+            Role::Menu,
+            Rect::new(x, y, w, h + 4.0),
+        ));
         self.ui.record_layout(self.id, Rect::new(x, y, w, h + 4.0));
         self.ui.advance(
             w + self.style.margin.horizontal(),
@@ -609,9 +646,15 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
             let pad_h = self.popup_style.padding.horizontal();
             let item_w = (popup_w - pad_h).max(60.0);
 
-            self.ui.interaction_state.insert(CURRENT_MENU_ITEM_WIDTH_KEY, item_w);
-            self.ui.interaction_state.insert(CURRENT_MENU_X_KEY, popup_x);
-            self.ui.interaction_state.insert(CURRENT_MENU_W_KEY, popup_w);
+            self.ui
+                .interaction_state
+                .insert(CURRENT_MENU_ITEM_WIDTH_KEY, item_w);
+            self.ui
+                .interaction_state
+                .insert(CURRENT_MENU_X_KEY, popup_x);
+            self.ui
+                .interaction_state
+                .insert(CURRENT_MENU_W_KEY, popup_w);
 
             self.ui.overlay(|ui| {
                 let mut container = ui
@@ -677,12 +720,8 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
                     .screen_layout_cache
                     .get(&popup_id)
                     .map(|r| {
-                        self.ui.mouse_in_rect(
-                            r.origin.x,
-                            r.origin.y,
-                            r.size.width,
-                            r.size.height,
-                        )
+                        self.ui
+                            .mouse_in_rect(r.origin.x, r.origin.y, r.size.width, r.size.height)
                     })
                     .unwrap_or(false);
                 let hover_flag = self
@@ -720,7 +759,10 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
         let margin_left = self.style.margin.left;
         let margin_top = self.style.margin.top;
 
-        let (x, y) = (self.ui.cursor_x + margin_left, self.ui.cursor_y + margin_top);
+        let (x, y) = (
+            self.ui.cursor_x + margin_left,
+            self.ui.cursor_y + margin_top,
+        );
         let default_w = self
             .ui
             .interaction_state
@@ -730,10 +772,18 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
         let mut w = self.style.width.unwrap_or(default_w);
         let mut h = self.style.height.unwrap_or(26.0);
 
-        if let Some(min_w) = self.style.min_width { w = w.max(min_w); }
-        if let Some(max_w) = self.style.max_width { w = w.min(max_w); }
-        if let Some(min_h) = self.style.min_height { h = h.max(min_h); }
-        if let Some(max_h) = self.style.max_height { h = h.min(max_h); }
+        if let Some(min_w) = self.style.min_width {
+            w = w.max(min_w);
+        }
+        if let Some(max_w) = self.style.max_width {
+            w = w.min(max_w);
+        }
+        if let Some(min_h) = self.style.min_height {
+            h = h.max(min_h);
+        }
+        if let Some(max_h) = self.style.max_height {
+            h = h.min(max_h);
+        }
 
         let (actual_ox, actual_oy, actual_w, actual_h) =
             if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
@@ -827,20 +877,20 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
             999999950,
             Color::rgb(136.0 / 255.0, 136.0 / 255.0, 136.0 / 255.0),
         );
-        let theme_bg_panel = get_theme_color(
-            self.ui,
-            999999940,
-            Color::rgb(0.10, 0.12, 0.17),
-        );
-        let theme_border = get_theme_color(
-            self.ui,
-            999999930,
-            Color::rgb(0.22, 0.26, 0.36),
-        );
+        let theme_bg_panel = get_theme_color(self.ui, 999999940, Color::rgb(0.10, 0.12, 0.17));
+        let theme_border = get_theme_color(self.ui, 999999930, Color::rgb(0.22, 0.26, 0.36));
 
         let is_active = is_currently_active || (is_hovered && self.ui.mouse_down);
-        let active_overrides = if is_active { self.active_state.as_ref() } else { None };
-        let hover_overrides = if is_hovered { self.hover_state.as_ref() } else { None };
+        let active_overrides = if is_active {
+            self.active_state.as_ref()
+        } else {
+            None
+        };
+        let hover_overrides = if is_hovered {
+            self.hover_state.as_ref()
+        } else {
+            None
+        };
 
         let fallback_bg = if self.style.bg.is_none() {
             if is_currently_active || is_hovered {
@@ -870,13 +920,23 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
         let effective_border_width = active_overrides
             .map(|o| o.style.border_width())
             .filter(|&bw| bw > 0.0)
-            .or_else(|| hover_overrides.map(|o| o.style.border_width()).filter(|&bw| bw > 0.0))
+            .or_else(|| {
+                hover_overrides
+                    .map(|o| o.style.border_width())
+                    .filter(|&bw| bw > 0.0)
+            })
             .unwrap_or_else(|| self.style.border_width());
 
         let eff_scale = if is_active {
-            active_overrides.map(|o| o.scale).filter(|&s| (s - 1.0).abs() > f32::EPSILON).unwrap_or(1.0)
+            active_overrides
+                .map(|o| o.scale)
+                .filter(|&s| (s - 1.0).abs() > f32::EPSILON)
+                .unwrap_or(1.0)
         } else if is_hovered {
-            hover_overrides.map(|o| o.scale).filter(|&s| (s - 1.0).abs() > f32::EPSILON).unwrap_or(1.0)
+            hover_overrides
+                .map(|o| o.scale)
+                .filter(|&s| (s - 1.0).abs() > f32::EPSILON)
+                .unwrap_or(1.0)
         } else {
             1.0
         };
@@ -888,7 +948,11 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
                 if self.text_style.color != Color::WHITE {
                     self.text_style.color
                 } else if is_currently_active || is_hovered {
-                    if is_light_theme { Color::rgb(0.1, 0.1, 0.15) } else { theme_accent }
+                    if is_light_theme {
+                        Color::rgb(0.1, 0.1, 0.15)
+                    } else {
+                        theme_accent
+                    }
                 } else if is_light_theme {
                     Color::rgb(0.1, 0.1, 0.15)
                 } else {
@@ -951,9 +1015,11 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
             clip: [x, y, w, h],
         }));
 
-        self.ui.register_semantic(
-            SemanticNode::new(self.id, Role::Button, Rect::new(x, y, w, h)),
-        );
+        self.ui.register_semantic(SemanticNode::new(
+            self.id,
+            Role::Button,
+            Rect::new(x, y, w, h),
+        ));
         self.ui.record_layout(self.id, Rect::new(x, y, w, h));
         self.ui.advance(
             w + self.style.margin.horizontal(),
@@ -962,8 +1028,7 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
         );
 
         if is_currently_active {
-            let sub_popup_id =
-                Id::from_u64((self.id.raw() << 8) | (11 + sub_depth as u64));
+            let sub_popup_id = Id::from_u64((self.id.raw() << 8) | (11 + sub_depth as u64));
 
             // Check if sub-popup is hovered
             if let Some(rect) = self.ui.screen_layout_cache.get(&sub_popup_id) {
@@ -985,8 +1050,18 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
             let prev_child_origins = std::mem::take(&mut self.ui.child_origins);
 
             let sub_w = self.popup_style.width.unwrap_or(220.0);
-            let parent_x = self.ui.interaction_state.get(&CURRENT_MENU_X_KEY).copied().unwrap_or(actual_ox);
-            let parent_w = self.ui.interaction_state.get(&CURRENT_MENU_W_KEY).copied().unwrap_or(actual_w + 8.0);
+            let parent_x = self
+                .ui
+                .interaction_state
+                .get(&CURRENT_MENU_X_KEY)
+                .copied()
+                .unwrap_or(actual_ox);
+            let parent_w = self
+                .ui
+                .interaction_state
+                .get(&CURRENT_MENU_W_KEY)
+                .copied()
+                .unwrap_or(actual_w + 8.0);
             let gap = 2.0;
 
             let sub_x = if parent_x + parent_w + sub_w + 4.0 > self.ui.width as f32 {
@@ -1004,13 +1079,19 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
             let max_y = (self.ui.height as f32 - estimated_h - 8.0).max(4.0);
             let sub_y = (actual_oy - 4.0).min(max_y).max(4.0);
 
-            let prev_menu_item_w = self.ui.interaction_state.get(&CURRENT_MENU_ITEM_WIDTH_KEY).copied();
+            let prev_menu_item_w = self
+                .ui
+                .interaction_state
+                .get(&CURRENT_MENU_ITEM_WIDTH_KEY)
+                .copied();
             let prev_menu_x = self.ui.interaction_state.get(&CURRENT_MENU_X_KEY).copied();
             let prev_menu_w = self.ui.interaction_state.get(&CURRENT_MENU_W_KEY).copied();
 
             let sub_pad_h = self.popup_style.padding.horizontal();
             let sub_item_w = (sub_w - sub_pad_h).max(60.0);
-            self.ui.interaction_state.insert(CURRENT_MENU_ITEM_WIDTH_KEY, sub_item_w);
+            self.ui
+                .interaction_state
+                .insert(CURRENT_MENU_ITEM_WIDTH_KEY, sub_item_w);
             self.ui.interaction_state.insert(CURRENT_MENU_X_KEY, sub_x);
             self.ui.interaction_state.insert(CURRENT_MENU_W_KEY, sub_w);
 
@@ -1052,9 +1133,11 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
                 }
 
                 container.show(|ui| {
-                    ui.interaction_state.insert(MENU_DEPTH_KEY, (sub_depth + 1) as f32);
+                    ui.interaction_state
+                        .insert(MENU_DEPTH_KEY, (sub_depth + 1) as f32);
                     f(ui);
-                    ui.interaction_state.insert(MENU_DEPTH_KEY, sub_depth as f32);
+                    ui.interaction_state
+                        .insert(MENU_DEPTH_KEY, sub_depth as f32);
                 });
             });
 
@@ -1062,14 +1145,20 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
             // so they are rendered strictly ON TOP of all parent menu items
             let sub_cmds = self.ui.draws.drain(start_draws..).collect::<Vec<_>>();
             let z_key = crate::ui::z_key(sub_popup_id);
-            self.ui.interaction_state.insert(z_key, 90.0 + (sub_depth as f32 * 2.0));
+            self.ui
+                .interaction_state
+                .insert(z_key, 90.0 + (sub_depth as f32 * 2.0));
             self.ui.window_overlays.push((sub_popup_id, sub_cmds));
 
             // Restore parent menu dimensions in interaction state
             if let Some(v) = prev_menu_item_w {
-                self.ui.interaction_state.insert(CURRENT_MENU_ITEM_WIDTH_KEY, v);
+                self.ui
+                    .interaction_state
+                    .insert(CURRENT_MENU_ITEM_WIDTH_KEY, v);
             } else {
-                self.ui.interaction_state.remove(&CURRENT_MENU_ITEM_WIDTH_KEY);
+                self.ui
+                    .interaction_state
+                    .remove(&CURRENT_MENU_ITEM_WIDTH_KEY);
             }
             if let Some(v) = prev_menu_x {
                 self.ui.interaction_state.insert(CURRENT_MENU_X_KEY, v);
@@ -1179,7 +1268,10 @@ impl<'u, 'a> MenuItemBuilder<'u, 'a> {
         let margin_left = self.style.margin.left;
         let margin_top = self.style.margin.top;
 
-        let (x, y) = (self.ui.cursor_x + margin_left, self.ui.cursor_y + margin_top);
+        let (x, y) = (
+            self.ui.cursor_x + margin_left,
+            self.ui.cursor_y + margin_top,
+        );
         let default_w = self
             .ui
             .interaction_state
@@ -1189,10 +1281,18 @@ impl<'u, 'a> MenuItemBuilder<'u, 'a> {
         let mut w = self.style.width.unwrap_or(default_w);
         let mut h = self.style.height.unwrap_or(26.0);
 
-        if let Some(min_w) = self.style.min_width { w = w.max(min_w); }
-        if let Some(max_w) = self.style.max_width { w = w.min(max_w); }
-        if let Some(min_h) = self.style.min_height { h = h.max(min_h); }
-        if let Some(max_h) = self.style.max_height { h = h.min(max_h); }
+        if let Some(min_w) = self.style.min_width {
+            w = w.max(min_w);
+        }
+        if let Some(max_w) = self.style.max_width {
+            w = w.min(max_w);
+        }
+        if let Some(min_h) = self.style.min_height {
+            h = h.max(min_h);
+        }
+        if let Some(max_h) = self.style.max_height {
+            h = h.min(max_h);
+        }
 
         let (actual_ox, actual_oy, actual_w, actual_h) =
             if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
@@ -1272,8 +1372,16 @@ impl<'u, 'a> MenuItemBuilder<'u, 'a> {
         );
 
         let is_pressed = is_hovered && self.ui.mouse_down;
-        let active_overrides = if is_pressed { self.active_state.as_ref() } else { None };
-        let hover_overrides = if is_hovered { self.hover_state.as_ref() } else { None };
+        let active_overrides = if is_pressed {
+            self.active_state.as_ref()
+        } else {
+            None
+        };
+        let hover_overrides = if is_hovered {
+            self.hover_state.as_ref()
+        } else {
+            None
+        };
 
         let fallback_bg = if self.style.bg.is_none() {
             if is_hovered {
@@ -1303,13 +1411,23 @@ impl<'u, 'a> MenuItemBuilder<'u, 'a> {
         let effective_border_width = active_overrides
             .map(|o| o.style.border_width())
             .filter(|&bw| bw > 0.0)
-            .or_else(|| hover_overrides.map(|o| o.style.border_width()).filter(|&bw| bw > 0.0))
+            .or_else(|| {
+                hover_overrides
+                    .map(|o| o.style.border_width())
+                    .filter(|&bw| bw > 0.0)
+            })
             .unwrap_or_else(|| self.style.border_width());
 
         let eff_scale = if is_pressed {
-            active_overrides.map(|o| o.scale).filter(|&s| (s - 1.0).abs() > f32::EPSILON).unwrap_or(1.0)
+            active_overrides
+                .map(|o| o.scale)
+                .filter(|&s| (s - 1.0).abs() > f32::EPSILON)
+                .unwrap_or(1.0)
         } else if is_hovered {
-            hover_overrides.map(|o| o.scale).filter(|&s| (s - 1.0).abs() > f32::EPSILON).unwrap_or(1.0)
+            hover_overrides
+                .map(|o| o.scale)
+                .filter(|&s| (s - 1.0).abs() > f32::EPSILON)
+                .unwrap_or(1.0)
         } else {
             1.0
         };
@@ -1321,7 +1439,11 @@ impl<'u, 'a> MenuItemBuilder<'u, 'a> {
                 if self.text_style.color != Color::WHITE {
                     self.text_style.color
                 } else if is_hovered {
-                    if is_light_theme { Color::rgb(0.1, 0.1, 0.15) } else { theme_accent }
+                    if is_light_theme {
+                        Color::rgb(0.1, 0.1, 0.15)
+                    } else {
+                        theme_accent
+                    }
                 } else if is_light_theme {
                     Color::rgb(0.1, 0.1, 0.15)
                 } else {
@@ -1395,9 +1517,11 @@ impl<'u, 'a> MenuItemBuilder<'u, 'a> {
             }));
         }
 
-        self.ui.register_semantic(
-            SemanticNode::new(self.id, Role::Button, Rect::new(x, y, w, h)),
-        );
+        self.ui.register_semantic(SemanticNode::new(
+            self.id,
+            Role::Button,
+            Rect::new(x, y, w, h),
+        ));
         self.ui.record_layout(self.id, Rect::new(x, y, w, h));
         self.ui.advance(
             w + self.style.margin.horizontal(),
@@ -1447,27 +1571,47 @@ mod tests {
         let img = HashMap::new();
 
         let mut ui = Ui::new(
-            800, 600, 1.0, None, Vec::new(), None,
-            (0.0, 0.0), false,
-            &mut scroll, &mut cursor, &mut inter,
-            None, None, false, false, 0.0,
-            &l_cache, &mut nl_cache,
-            &sl_cache, &mut nsl_cache,
-            &ww_map, &mut nww_map,
+            800,
+            600,
+            1.0,
+            None,
+            Vec::new(),
+            None,
+            (0.0, 0.0),
+            false,
+            &mut scroll,
+            &mut cursor,
+            &mut inter,
+            None,
+            None,
+            false,
+            false,
+            0.0,
+            &l_cache,
+            &mut nl_cache,
+            &sl_cache,
+            &mut nsl_cache,
+            &ww_map,
+            &mut nww_map,
             &img,
         );
 
         // 1. MenuBarBuilder BoxStyle parity
-        let bar = ui.menu_bar()
+        let bar = ui
+            .menu_bar()
             .height(32.0)
             .bg(Color::rgb(0.1, 0.1, 0.12))
             .padding_all(6.0);
         assert_eq!(bar.style.height, Some(32.0));
         assert_eq!(bar.style.padding.top, 6.0);
-        assert_eq!(bar.style.bg, Some(Background::Solid(Color::rgb(0.1, 0.1, 0.12))));
+        assert_eq!(
+            bar.style.bg,
+            Some(Background::Solid(Color::rgb(0.1, 0.1, 0.12)))
+        );
 
         // 2. MenuBuilder BoxStyle + Sibling parity
-        let menu = ui.menu("File")
+        let menu = ui
+            .menu("File")
             .height(28.0)
             .width(120.0)
             .menu_width(220.0)
@@ -1476,13 +1620,8 @@ mod tests {
             .radius_all(6.0)
             .size(14.0)
             .color(Color::WHITE)
-            .hover([
-                Style::bg(Color::rgb(0.2, 0.25, 0.35)),
-                Cursor::Pointer,
-            ])
-            .active([
-                Transform::scale(0.98),
-            ])
+            .hover([Style::bg(Color::rgb(0.2, 0.25, 0.35)), Cursor::Pointer])
+            .active([Transform::scale(0.98)])
             .popup_bg(Color::rgb(0.12, 0.12, 0.16))
             .popup_radius(8.0)
             .popup_border((Color::rgb(0.25, 0.25, 0.35), 1.0));
@@ -1498,7 +1637,8 @@ mod tests {
         assert_eq!(menu.popup_style.radius, [8.0; 4]);
 
         // 3. MenuItemBuilder BoxStyle + Sibling parity
-        let item = ui.menu_item("Save")
+        let item = ui
+            .menu_item("Save")
             .shortcut("Ctrl+S")
             .height(24.0)
             .width(200.0)

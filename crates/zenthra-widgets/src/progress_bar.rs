@@ -124,7 +124,12 @@ impl<'u, 'a> ProgressBarBuilder<'u, 'a> {
         self
     }
 
-    pub fn track_gradient(mut self, start: Color, end: Color, direction: zenthra_core::GradientDirection) -> Self {
+    pub fn track_gradient(
+        mut self,
+        start: Color,
+        end: Color,
+        direction: zenthra_core::GradientDirection,
+    ) -> Self {
         self.track_gradient = Some((start, end, direction));
         self
     }
@@ -147,7 +152,12 @@ impl<'u, 'a> ProgressBarBuilder<'u, 'a> {
         self
     }
 
-    pub fn fill_gradient(mut self, start: Color, end: Color, direction: zenthra_core::GradientDirection) -> Self {
+    pub fn fill_gradient(
+        mut self,
+        start: Color,
+        end: Color,
+        direction: zenthra_core::GradientDirection,
+    ) -> Self {
         self.fill_gradient = Some((start, end, direction));
         self
     }
@@ -180,11 +190,12 @@ impl<'u, 'a> ProgressBarBuilder<'u, 'a> {
     where
         F: FnMut(bool) + 'a,
     {
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Hover(hovered) = event {
-                f(*hovered);
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Hover(hovered) = event {
+                    f(*hovered);
+                }
+            });
         self
     }
 
@@ -199,39 +210,71 @@ impl<'u, 'a> ProgressBarBuilder<'u, 'a> {
     pub fn show(self) -> Response {
         let x = self.ui.cursor_x;
         let y = self.ui.cursor_y;
-        let w = self.style.width.unwrap_or(self.ui.available_width.max(100.0));
+        let w = self
+            .style
+            .width
+            .unwrap_or(self.ui.available_width.max(100.0));
 
-        let h = self.style.height.unwrap_or_else(|| {
-            self.track_h.max(12.0) + self.style.padding.vertical()
-        });
+        let h = self
+            .style
+            .height
+            .unwrap_or_else(|| self.track_h.max(12.0) + self.style.padding.vertical());
 
-        let (actual_ox, actual_oy, actual_w, actual_h) = if let Some(screen_rect) = self.ui.screen_layout_cache.get(&self.id) {
-            (
-                screen_rect.origin.x,
-                screen_rect.origin.y,
-                if screen_rect.size.width > 0.0 { screen_rect.size.width } else { w },
-                if screen_rect.size.height > 0.0 { screen_rect.size.height } else { h },
-            )
-        } else if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
-            (
-                rect.origin.x + self.ui.offset_x,
-                rect.origin.y + self.ui.offset_y,
-                if rect.size.width > 0.0 { rect.size.width } else { w },
-                if rect.size.height > 0.0 { rect.size.height } else { h },
-            )
-        } else {
-            (x + self.ui.offset_x, y + self.ui.offset_y, w, h)
-        };
+        let (actual_ox, actual_oy, actual_w, actual_h) =
+            if let Some(screen_rect) = self.ui.screen_layout_cache.get(&self.id) {
+                (
+                    screen_rect.origin.x,
+                    screen_rect.origin.y,
+                    if screen_rect.size.width > 0.0 {
+                        screen_rect.size.width
+                    } else {
+                        w
+                    },
+                    if screen_rect.size.height > 0.0 {
+                        screen_rect.size.height
+                    } else {
+                        h
+                    },
+                )
+            } else if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
+                (
+                    rect.origin.x + self.ui.offset_x,
+                    rect.origin.y + self.ui.offset_y,
+                    if rect.size.width > 0.0 {
+                        rect.size.width
+                    } else {
+                        w
+                    },
+                    if rect.size.height > 0.0 {
+                        rect.size.height
+                    } else {
+                        h
+                    },
+                )
+            } else {
+                (x + self.ui.offset_x, y + self.ui.offset_y, w, h)
+            };
 
-        let is_hovered = self.ui.is_hovered(self.id, actual_ox, actual_oy, actual_w, actual_h);
+        let is_hovered = self
+            .ui
+            .is_hovered(self.id, actual_ox, actual_oy, actual_w, actual_h);
         let is_active = is_hovered && self.ui.mouse_down;
-        self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Hover(is_hovered));
+        self.ui
+            .dispatch_event(self.id, crate::ui::WidgetEvent::Hover(is_hovered));
 
         let start_draw = self.ui.draws.len();
 
         // 0. Background container (using BoxStyleExt)
-        let active_overrides = if is_active { self.active_state.as_ref() } else { None };
-        let hover_overrides = if is_hovered { self.hover_state.as_ref() } else { None };
+        let active_overrides = if is_active {
+            self.active_state.as_ref()
+        } else {
+            None
+        };
+        let hover_overrides = if is_hovered {
+            self.hover_state.as_ref()
+        } else {
+            None
+        };
 
         let effective_bg = active_overrides
             .and_then(|o| o.style.bg.as_ref())
@@ -267,10 +310,14 @@ impl<'u, 'a> ProgressBarBuilder<'u, 'a> {
         let ty = y + (h - self.track_h) / 2.0;
 
         let track_radius = self.track_radius.unwrap_or_else(|| self.style.gpu_radius());
-        let track_shadow_color = self.track_shadow_color.map(|c| c.to_array()).unwrap_or([0.0; 4]);
+        let track_shadow_color = self
+            .track_shadow_color
+            .map(|c| c.to_array())
+            .unwrap_or([0.0; 4]);
 
         let (track_c1, track_c2, track_params) = if let Some(ref bg) = self.track_bg {
-            let (c1, c2, _c3, _c4, params, _stops, _) = crate::style_ext::resolve_background(&Some(bg.clone()));
+            let (c1, c2, _c3, _c4, params, _stops, _) =
+                crate::style_ext::resolve_background(&Some(bg.clone()));
             (c1, c2, params)
         } else if let Some((s, e, d)) = self.track_gradient {
             let (t, a) = d.to_type_and_angle();
@@ -292,17 +339,21 @@ impl<'u, 'a> ProgressBarBuilder<'u, 'a> {
                 shadow_offset: self.track_shadow_offset,
                 shadow_blur: self.track_shadow_blur,
                 ..Default::default()
-            }
+            },
         }));
 
         // 2. Draw Fill
         let fill_w = (track_w * self.value).clamp(0.0, track_w);
         if fill_w > 0.1 {
             let fill_radius = self.fill_radius.unwrap_or(track_radius);
-            let fill_shadow_color = self.fill_shadow_color.map(|c| c.to_array()).unwrap_or([0.0; 4]);
+            let fill_shadow_color = self
+                .fill_shadow_color
+                .map(|c| c.to_array())
+                .unwrap_or([0.0; 4]);
 
             let (fill_c1, fill_c2, fill_params) = if let Some(ref bg) = self.fill_bg {
-                let (c1, c2, _c3, _c4, params, _stops, _) = crate::style_ext::resolve_background(&Some(bg.clone()));
+                let (c1, c2, _c3, _c4, params, _stops, _) =
+                    crate::style_ext::resolve_background(&Some(bg.clone()));
                 (c1, c2, params)
             } else if let Some((s, e, d)) = self.fill_gradient {
                 let (t, a) = d.to_type_and_angle();
@@ -332,7 +383,7 @@ impl<'u, 'a> ProgressBarBuilder<'u, 'a> {
                     shadow_blur: self.fill_shadow_blur,
                     brightness,
                     ..Default::default()
-                }
+                },
             }));
 
             // 3. Shimmer Effect
@@ -344,7 +395,8 @@ impl<'u, 'a> ProgressBarBuilder<'u, 'a> {
                 if shimmer_x + shimmer_w > track_x && shimmer_x < track_x + fill_w {
                     // Clip shimmer to the fill bar
                     let actual_shimmer_x = shimmer_x.max(track_x);
-                    let actual_shimmer_w = (shimmer_x + shimmer_w).min(track_x + fill_w) - actual_shimmer_x;
+                    let actual_shimmer_w =
+                        (shimmer_x + shimmer_w).min(track_x + fill_w) - actual_shimmer_x;
 
                     if actual_shimmer_w > 0.0 {
                         self.ui.draws.push(DrawCommand::Rect(RectDraw {
@@ -355,7 +407,7 @@ impl<'u, 'a> ProgressBarBuilder<'u, 'a> {
                                 radius: fill_radius,
                                 brightness: 1.5,
                                 ..Default::default()
-                            }
+                            },
                         }));
                         self.ui.request_redraw(); // Keep animating
                     }
@@ -363,7 +415,8 @@ impl<'u, 'a> ProgressBarBuilder<'u, 'a> {
             }
         }
 
-        self.ui.record_layout(self.id, zenthra_core::Rect::new(x, y, w, h));
+        self.ui
+            .record_layout(self.id, zenthra_core::Rect::new(x, y, w, h));
         self.ui.advance(w, h, start_draw);
 
         Response {
@@ -396,17 +449,33 @@ mod tests {
         let image_sizes = HashMap::new();
 
         let mut ui = Ui::new(
-            800, 600, 1.0, None, Vec::new(), None,
-            (0.0, 0.0), false,
-            &mut scroll_state, &mut cursor_state, &mut interaction_state,
-            None, None, false, false, 0.0,
-            &layout_cache, &mut next_layout_cache,
-            &screen_layout_cache, &mut next_screen_layout_cache,
-            &widget_window_map, &mut next_widget_window_map,
+            800,
+            600,
+            1.0,
+            None,
+            Vec::new(),
+            None,
+            (0.0, 0.0),
+            false,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            None,
+            None,
+            false,
+            false,
+            0.0,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &widget_window_map,
+            &mut next_widget_window_map,
             &image_sizes,
         );
 
-        let pb = ui.progress_bar(0.65)
+        let pb = ui
+            .progress_bar(0.65)
             .width(300.0)
             .height(24.0)
             .margin_all(5.0)

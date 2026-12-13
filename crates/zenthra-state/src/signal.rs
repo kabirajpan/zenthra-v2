@@ -1,6 +1,8 @@
+use crate::runtime::{
+    current_subscriber, notify_subscriber, trigger_redraw_hook, WeakSubscriberRef,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
-use crate::runtime::{current_subscriber, notify_subscriber, trigger_redraw_hook, WeakSubscriberRef};
 
 type Listener = Box<dyn FnMut()>;
 
@@ -54,7 +56,8 @@ impl<T: 'static> Signal<T> {
         if let Some(sub) = current_subscriber() {
             let mut inner = self.inner.borrow_mut();
             if !inner.subscribers.iter().any(|s| {
-                s.upgrade().map_or(false, |existing| Rc::ptr_eq(&existing, &sub))
+                s.upgrade()
+                    .map_or(false, |existing| Rc::ptr_eq(&existing, &sub))
             }) {
                 inner.subscribers.push(Rc::downgrade(&sub));
             }

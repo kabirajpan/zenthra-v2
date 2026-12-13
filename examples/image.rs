@@ -24,7 +24,8 @@ fn main() {
     let mut flip_v = false;
     let mut corner_radius = 16.0f32;
     let mut click_count = 0usize;
-    let mut status_msg = String::from("Interact with controls on the left to transform the image in real-time.");
+    let mut status_msg =
+        String::from("Interact with controls on the left to transform the image in real-time.");
 
     App::new()
         .title("Zenthra - Hardware-Accelerated Image Widget Showcase")

@@ -300,7 +300,12 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
 
     // --- Padding (impl_padding parity) ---
     pub fn padding(mut self, t: f32, r: f32, b: f32, l: f32) -> Self {
-        self.style.padding = EdgeInsets { top: t, right: r, bottom: b, left: l };
+        self.style.padding = EdgeInsets {
+            top: t,
+            right: r,
+            bottom: b,
+            left: l,
+        };
         self
     }
 
@@ -343,7 +348,12 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
 
     // --- Margin (impl_margin parity) ---
     pub fn margin(mut self, t: f32, r: f32, b: f32, l: f32) -> Self {
-        self.style.margin = EdgeInsets { top: t, right: r, bottom: b, left: l };
+        self.style.margin = EdgeInsets {
+            top: t,
+            right: r,
+            bottom: b,
+            left: l,
+        };
         self
     }
 
@@ -555,10 +565,18 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
             self.style.height.unwrap_or(24.0)
         };
 
-        if let Some(min_w) = self.style.min_width { w = w.max(min_w); }
-        if let Some(max_w) = self.style.max_width { w = w.min(max_w); }
-        if let Some(min_h) = self.style.min_height { h = h.max(min_h); }
-        if let Some(max_h) = self.style.max_height { h = h.min(max_h); }
+        if let Some(min_w) = self.style.min_width {
+            w = w.max(min_w);
+        }
+        if let Some(max_w) = self.style.max_width {
+            w = w.min(max_w);
+        }
+        if let Some(min_h) = self.style.min_height {
+            h = h.max(min_h);
+        }
+        if let Some(max_h) = self.style.max_height {
+            h = h.min(max_h);
+        }
 
         let (actual_ox, actual_oy, actual_w, actual_h) =
             if let Some(screen_rect) = self.ui.screen_layout_cache.get(&self.id) {
@@ -622,8 +640,12 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
             if let Some(buf) = with_edit_buffers(|map| map.remove(&self.id)) {
                 if let Ok(num) = buf.trim().parse::<f64>() {
                     let mut clamped = num;
-                    if let Some(min) = self.min { clamped = clamped.max(min); }
-                    if let Some(max) = self.max { clamped = clamped.min(max); }
+                    if let Some(min) = self.min {
+                        clamped = clamped.max(min);
+                    }
+                    if let Some(max) = self.max {
+                        clamped = clamped.min(max);
+                    }
                     let new_val = N::from_f64(clamped);
                     if new_val != *self.value {
                         *self.value = new_val;
@@ -709,7 +731,14 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
                     },
                     PlatformEvent::CharTyped(c) => {
                         // Allow digits, signs, decimal points, exponents
-                        if !c.is_control() && (*c == '.' || *c == '-' || *c == '+' || c.is_ascii_digit() || *c == 'e' || *c == 'E') {
+                        if !c.is_control()
+                            && (*c == '.'
+                                || *c == '-'
+                                || *c == '+'
+                                || c.is_ascii_digit()
+                                || *c == 'e'
+                                || *c == 'E')
+                        {
                             char_from_key = Some(*c);
                         }
                     }
@@ -807,7 +836,8 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
             let mut text_w = 0.0;
             let text_h = 14.0;
             if let Some(fs) = self.ui.font_system.as_ref() {
-                let mut adapter = zenthra_text::prelude::CosmicFontProvider::new_with_system(fs.clone());
+                let mut adapter =
+                    zenthra_text::prelude::CosmicFontProvider::new_with_system(fs.clone());
                 let mut options = zenthra_text::prelude::TextOptions::new()
                     .size(self.text_style.font_size * self.ui.font_scale)
                     .scale_factor(self.ui.scale_factor)
@@ -881,7 +911,11 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
             }
 
             self.ui.record_layout(self.id, Rect::new(x, y, w, h));
-            self.ui.advance(w + self.style.margin.horizontal(), h + self.style.margin.vertical(), start_draw);
+            self.ui.advance(
+                w + self.style.margin.horizontal(),
+                h + self.style.margin.vertical(),
+                start_draw,
+            );
 
             return Response {
                 clicked: false,
@@ -934,7 +968,9 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
                     start_mouse: self.ui.mouse_x,
                     start_scroll: self.value.to_f64() as f32,
                 });
-                self.ui.interaction_state.insert(drag_start_x_key, self.ui.mouse_x);
+                self.ui
+                    .interaction_state
+                    .insert(drag_start_x_key, self.ui.mouse_x);
                 self.ui
                     .interaction_state
                     .insert(drag_start_val_key, self.value.to_f64() as f32);
@@ -975,7 +1011,11 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
             }
 
             if has_moved {
-                let scrub_dx = if dx > 0.0 { dx - deadzone } else { dx + deadzone };
+                let scrub_dx = if dx > 0.0 {
+                    dx - deadzone
+                } else {
+                    dx + deadzone
+                };
 
                 // Modifiers: Shift = fine (0.1x), Ctrl = coarse (10x)
                 let is_shift = self
@@ -1069,8 +1109,16 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
         let start_draw = self.ui.draws.len();
 
         // 1. Box background & border with hover/active state blending
-        let hover_overrides = if is_hovered { self.hover_state.as_ref() } else { None };
-        let active_overrides = if is_active_drag { self.active_state.as_ref() } else { None };
+        let hover_overrides = if is_hovered {
+            self.hover_state.as_ref()
+        } else {
+            None
+        };
+        let active_overrides = if is_active_drag {
+            self.active_state.as_ref()
+        } else {
+            None
+        };
 
         let effective_bg = active_overrides
             .and_then(|o| o.style.bg.as_ref())
@@ -1085,13 +1133,23 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
         let effective_border_width = active_overrides
             .map(|o| o.style.border_width())
             .filter(|&w| w > 0.0)
-            .or_else(|| hover_overrides.map(|o| o.style.border_width()).filter(|&w| w > 0.0))
+            .or_else(|| {
+                hover_overrides
+                    .map(|o| o.style.border_width())
+                    .filter(|&w| w > 0.0)
+            })
             .unwrap_or_else(|| self.style.border_width());
 
         let eff_scale = if is_active_drag {
-            active_overrides.map(|o| o.scale).filter(|&s| (s - 1.0).abs() > f32::EPSILON).unwrap_or(1.0)
+            active_overrides
+                .map(|o| o.scale)
+                .filter(|&s| (s - 1.0).abs() > f32::EPSILON)
+                .unwrap_or(1.0)
         } else if is_hovered {
-            hover_overrides.map(|o| o.scale).filter(|&s| (s - 1.0).abs() > f32::EPSILON).unwrap_or(1.0)
+            hover_overrides
+                .map(|o| o.scale)
+                .filter(|&s| (s - 1.0).abs() > f32::EPSILON)
+                .unwrap_or(1.0)
         } else {
             1.0
         };
@@ -1248,7 +1306,11 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
 
         // 4. Advance Layout
         self.ui.record_layout(self.id, Rect::new(x, y, w, h));
-        self.ui.advance(w + self.style.margin.horizontal(), h + self.style.margin.vertical(), start_draw);
+        self.ui.advance(
+            w + self.style.margin.horizontal(),
+            h + self.style.margin.vertical(),
+            start_draw,
+        );
 
         Response {
             clicked,
@@ -1309,21 +1371,42 @@ mod tests {
 
         let mut focused_id: Option<Id> = None;
 
-        let font_system = std::sync::Arc::new(std::sync::Mutex::new(zenthra_text::prelude::FontSystem::new()));
+        let font_system = std::sync::Arc::new(std::sync::Mutex::new(
+            zenthra_text::prelude::FontSystem::new(),
+        ));
 
-        let mut run_ui = |mouse: (f32, f32), mouse_down: bool, clicked: bool,
-                          lc: &HashMap<Id, (Rect, u64)>, nlc: &mut HashMap<Id, (Rect, u64)>,
-                          slc: &HashMap<Id, Rect>, nslc: &mut HashMap<Id, Rect>,
+        let mut run_ui = |mouse: (f32, f32),
+                          mouse_down: bool,
+                          clicked: bool,
+                          lc: &HashMap<Id, (Rect, u64)>,
+                          nlc: &mut HashMap<Id, (Rect, u64)>,
+                          slc: &HashMap<Id, Rect>,
+                          nslc: &mut HashMap<Id, Rect>,
                           is: &mut HashMap<Id, f32>,
                           f_id: &mut Option<Id>| {
             let mut ui = Ui::new(
-                1080, 720, 1.0, Some(font_system.clone()), Vec::new(), *f_id,
-                mouse, mouse_down,
-                &mut scroll_state, &mut cursor_state, is,
-                None, None, clicked, false, 0.0,
-                lc, nlc,
-                slc, nslc,
-                &widget_window_map, &mut next_widget_window_map,
+                1080,
+                720,
+                1.0,
+                Some(font_system.clone()),
+                Vec::new(),
+                *f_id,
+                mouse,
+                mouse_down,
+                &mut scroll_state,
+                &mut cursor_state,
+                is,
+                None,
+                None,
+                clicked,
+                false,
+                0.0,
+                lc,
+                nlc,
+                slc,
+                nslc,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -1333,13 +1416,9 @@ mod tests {
                 .bg(Color::rgb(0.08, 0.09, 0.12))
                 .padding(24.0, 32.0, 24.0, 32.0)
                 .show(|ui: &mut Ui| {
-                    ui.text("Drag Value / Numeric Box")
-                        .size(22.0)
-                        .show();
+                    ui.text("Drag Value / Numeric Box").size(22.0).show();
                     ui.spacing(4.0);
-                    ui.text("Scrub horizontally...")
-                        .size(13.0)
-                        .show();
+                    ui.text("Scrub horizontally...").size(13.0).show();
                     ui.spacing(20.0);
 
                     ui.container().row().gap(24.0).show(|ui: &mut Ui| {
@@ -1352,65 +1431,71 @@ mod tests {
                                     ui.text("BOX STYLE: TRANSFORM").size(11.0).show();
                                     ui.spacing(10.0);
 
-                                    ui.container().row().gap(10.0).valign(Align::Center).show(|ui| {
-                                        ui.container().width(70.0).show(|ui| {
-                                            ui.text("Position:").size(13.0).show();
-                                        });
-                                        ui.drag_value(&mut pos_x, "box_pos_x")
-                                            .prefix("X: ")
-                                            .suffix(" px")
-                                            .speed(1.0)
-                                            .precision(1)
-                                            .width(130.0)
-                                            .show();
-                                        ui.drag_value(&mut pos_y, "box_pos_y")
-                                            .prefix("Y: ")
-                                            .suffix(" px")
-                                            .speed(1.0)
-                                            .precision(1)
-                                            .width(130.0)
-                                            .show();
-                                    });
+                                    ui.container().row().gap(10.0).valign(Align::Center).show(
+                                        |ui| {
+                                            ui.container().width(70.0).show(|ui| {
+                                                ui.text("Position:").size(13.0).show();
+                                            });
+                                            ui.drag_value(&mut pos_x, "box_pos_x")
+                                                .prefix("X: ")
+                                                .suffix(" px")
+                                                .speed(1.0)
+                                                .precision(1)
+                                                .width(130.0)
+                                                .show();
+                                            ui.drag_value(&mut pos_y, "box_pos_y")
+                                                .prefix("Y: ")
+                                                .suffix(" px")
+                                                .speed(1.0)
+                                                .precision(1)
+                                                .width(130.0)
+                                                .show();
+                                        },
+                                    );
 
                                     ui.spacing(8.0);
 
-                                    ui.container().row().gap(10.0).valign(Align::Center).show(|ui| {
-                                        ui.container().width(70.0).show(|ui| {
-                                            ui.text("Scale:").size(13.0).show();
-                                        });
-                                        ui.drag_value(&mut scale, "box_scale")
-                                            .min(0.0)
-                                            .max(1000.0)
-                                            .speed(0.5)
-                                            .suffix(" %")
-                                            .precision(1)
-                                            .width(110.0)
-                                            .show();
+                                    ui.container().row().gap(10.0).valign(Align::Center).show(
+                                        |ui| {
+                                            ui.container().width(70.0).show(|ui| {
+                                                ui.text("Scale:").size(13.0).show();
+                                            });
+                                            ui.drag_value(&mut scale, "box_scale")
+                                                .min(0.0)
+                                                .max(1000.0)
+                                                .speed(0.5)
+                                                .suffix(" %")
+                                                .precision(1)
+                                                .width(110.0)
+                                                .show();
 
-                                        ui.text("Rotation:").size(13.0).show();
-                                        ui.drag_value(&mut rotation, "box_rotation")
-                                            .speed(0.5)
-                                            .step(1.0)
-                                            .suffix("°")
-                                            .precision(0)
-                                            .width(90.0)
-                                            .show();
-                                    });
+                                            ui.text("Rotation:").size(13.0).show();
+                                            ui.drag_value(&mut rotation, "box_rotation")
+                                                .speed(0.5)
+                                                .step(1.0)
+                                                .suffix("°")
+                                                .precision(0)
+                                                .width(90.0)
+                                                .show();
+                                        },
+                                    );
 
                                     ui.spacing(8.0);
 
-                                    ui.container().row().gap(10.0).valign(Align::Center).show(|ui| {
-                                        ui.container().width(70.0).show(|ui| {
-                                            ui.text("Opacity:").size(13.0).show();
-                                        });
-                                        ui.drag_value(&mut opacity, "box_opacity")
-                                            .range(0.0, 100.0)
-                                            .speed(0.2)
-                                            .suffix(" %")
-                                            .precision(1)
-                                            .width(110.0)
-                                            .show();
-                                    });
+                                    ui.container().row().gap(10.0).valign(Align::Center).show(
+                                        |ui| {
+                                            ui.container().width(70.0).show(|ui| {
+                                                ui.text("Opacity:").size(13.0).show();
+                                            });
+                                            ui.drag_value(&mut opacity, "box_opacity")
+                                                .range(0.0, 100.0)
+                                                .speed(0.2)
+                                                .suffix(" %")
+                                                .precision(1)
+                                                .width(110.0)
+                                                .show();
+                                        },
+                                    );
                                 });
 
                             ui.spacing(12.0);
@@ -1422,52 +1507,68 @@ mod tests {
                                     ui.text("BOX STYLE: TIMELINE / SHADER").size(11.0).show();
                                     ui.spacing(10.0);
 
-                                    ui.container().row().gap(10.0).valign(Align::Center).show(|ui| {
-                                        ui.container().width(95.0).show(|ui| { ui.text("Duration:").size(13.0).show(); });
-                                        ui.drag_value(&mut duration_sec, "box_duration")
-                                            .min(0.0)
-                                            .speed(0.05)
-                                            .suffix(" s")
-                                            .precision(2)
-                                            .width(120.0)
-                                            .show();
-                                    });
+                                    ui.container().row().gap(10.0).valign(Align::Center).show(
+                                        |ui| {
+                                            ui.container().width(95.0).show(|ui| {
+                                                ui.text("Duration:").size(13.0).show();
+                                            });
+                                            ui.drag_value(&mut duration_sec, "box_duration")
+                                                .min(0.0)
+                                                .speed(0.05)
+                                                .suffix(" s")
+                                                .precision(2)
+                                                .width(120.0)
+                                                .show();
+                                        },
+                                    );
 
                                     ui.spacing(8.0);
 
-                                    ui.container().row().gap(10.0).valign(Align::Center).show(|ui| {
-                                        ui.container().width(95.0).show(|ui| { ui.text("Frames:").size(13.0).show(); });
-                                        ui.drag_value(&mut frame_count, "box_frame_count")
-                                            .min(0)
-                                            .speed(1.0)
-                                            .suffix(" f")
-                                            .width(120.0)
-                                            .show();
-                                    });
+                                    ui.container().row().gap(10.0).valign(Align::Center).show(
+                                        |ui| {
+                                            ui.container().width(95.0).show(|ui| {
+                                                ui.text("Frames:").size(13.0).show();
+                                            });
+                                            ui.drag_value(&mut frame_count, "box_frame_count")
+                                                .min(0)
+                                                .speed(1.0)
+                                                .suffix(" f")
+                                                .width(120.0)
+                                                .show();
+                                        },
+                                    );
 
                                     ui.spacing(8.0);
 
-                                    ui.container().row().gap(10.0).valign(Align::Center).show(|ui| {
-                                        ui.container().width(95.0).show(|ui| { ui.text("Layer:").size(13.0).show(); });
-                                        ui.drag_value(&mut layer_id, "box_layer_id")
-                                            .min(1)
-                                            .speed(1.0)
-                                            .prefix("#")
-                                            .width(90.0)
-                                            .show();
-                                    });
+                                    ui.container().row().gap(10.0).valign(Align::Center).show(
+                                        |ui| {
+                                            ui.container().width(95.0).show(|ui| {
+                                                ui.text("Layer:").size(13.0).show();
+                                            });
+                                            ui.drag_value(&mut layer_id, "box_layer_id")
+                                                .min(1)
+                                                .speed(1.0)
+                                                .prefix("#")
+                                                .width(90.0)
+                                                .show();
+                                        },
+                                    );
 
                                     ui.spacing(8.0);
 
-                                    ui.container().row().gap(10.0).valign(Align::Center).show(|ui| {
-                                        ui.container().width(95.0).show(|ui| { ui.text("Roughness:").size(13.0).show(); });
-                                        ui.drag_value(&mut roughness, "box_roughness")
-                                            .range(0.0, 1.0)
-                                            .speed(0.01)
-                                            .precision(3)
-                                            .width(120.0)
-                                            .show();
-                                    });
+                                    ui.container().row().gap(10.0).valign(Align::Center).show(
+                                        |ui| {
+                                            ui.container().width(95.0).show(|ui| {
+                                                ui.text("Roughness:").size(13.0).show();
+                                            });
+                                            ui.drag_value(&mut roughness, "box_roughness")
+                                                .range(0.0, 1.0)
+                                                .speed(0.01)
+                                                .precision(3)
+                                                .width(120.0)
+                                                .show();
+                                        },
+                                    );
                                 });
                         });
 
@@ -1477,91 +1578,99 @@ mod tests {
                                 .fill_x()
                                 .padding(14.0, 16.0, 14.0, 16.0)
                                 .show(|ui: &mut Ui| {
-                                    ui.text("WITHOUT BOX (INTERACTIVE DRAGGABLE TEXT)").size(11.0).show();
+                                    ui.text("WITHOUT BOX (INTERACTIVE DRAGGABLE TEXT)")
+                                        .size(11.0)
+                                        .show();
                                     ui.spacing(10.0);
 
-                                    ui.container().row().gap(10.0).valign(Align::Center).show(|ui| {
-                                        ui.container().width(70.0).show(|ui| {
-                                            ui.text("Position:").size(13.0).show();
-                                        });
+                                    ui.container().row().gap(10.0).valign(Align::Center).show(
+                                        |ui| {
+                                            ui.container().width(70.0).show(|ui| {
+                                                ui.text("Position:").size(13.0).show();
+                                            });
 
-                                        ui.drag_value(&mut pos_x, "txt_pos_x")
-                                            .bg(None)
-                                            .border(None)
-                                            .prefix("X: ")
-                                            .suffix(" px")
-                                            .speed(1.0)
-                                            .precision(1)
-                                            .width(100.0)
-                                            .show();
+                                            ui.drag_value(&mut pos_x, "txt_pos_x")
+                                                .bg(None)
+                                                .border(None)
+                                                .prefix("X: ")
+                                                .suffix(" px")
+                                                .speed(1.0)
+                                                .precision(1)
+                                                .width(100.0)
+                                                .show();
 
-                                        ui.drag_value(&mut pos_y, "txt_pos_y")
-                                            .bg(None)
-                                            .border(None)
-                                            .prefix("Y: ")
-                                            .suffix(" px")
-                                            .speed(1.0)
-                                            .precision(1)
-                                            .width(100.0)
-                                            .show();
-                                    });
-
-                                    ui.spacing(8.0);
-
-                                    ui.container().row().gap(10.0).valign(Align::Center).show(|ui| {
-                                        ui.container().width(70.0).show(|ui| {
-                                            ui.text("Scale:").size(13.0).show();
-                                        });
-                                        ui.drag_value(&mut scale, "txt_scale")
-                                            .bg(None)
-                                            .border(None)
-                                            .min(0.0)
-                                            .max(1000.0)
-                                            .speed(0.5)
-                                            .suffix(" %")
-                                            .precision(1)
-                                            .width(90.0)
-                                            .show();
-
-                                        ui.text("Rotation:").size(13.0).show();
-                                        ui.drag_value(&mut rotation, "txt_rotation")
-                                            .bg(None)
-                                            .border(None)
-                                            .speed(0.5)
-                                            .step(1.0)
-                                            .suffix("°")
-                                            .precision(0)
-                                            .width(80.0)
-                                            .show();
-                                    });
+                                            ui.drag_value(&mut pos_y, "txt_pos_y")
+                                                .bg(None)
+                                                .border(None)
+                                                .prefix("Y: ")
+                                                .suffix(" px")
+                                                .speed(1.0)
+                                                .precision(1)
+                                                .width(100.0)
+                                                .show();
+                                        },
+                                    );
 
                                     ui.spacing(8.0);
 
-                                    ui.container().row().gap(10.0).valign(Align::Center).show(|ui| {
-                                        ui.container().width(70.0).show(|ui| {
-                                            ui.text("Opacity:").size(13.0).show();
-                                        });
-                                        ui.drag_value(&mut opacity, "txt_opacity")
-                                            .bg(None)
-                                            .border(None)
-                                            .range(0.0, 100.0)
-                                            .speed(0.2)
-                                            .suffix(" %")
-                                            .precision(1)
-                                            .width(90.0)
-                                            .show();
+                                    ui.container().row().gap(10.0).valign(Align::Center).show(
+                                        |ui| {
+                                            ui.container().width(70.0).show(|ui| {
+                                                ui.text("Scale:").size(13.0).show();
+                                            });
+                                            ui.drag_value(&mut scale, "txt_scale")
+                                                .bg(None)
+                                                .border(None)
+                                                .min(0.0)
+                                                .max(1000.0)
+                                                .speed(0.5)
+                                                .suffix(" %")
+                                                .precision(1)
+                                                .width(90.0)
+                                                .show();
 
-                                        ui.text("Duration:").size(13.0).show();
-                                        ui.drag_value(&mut duration_sec, "txt_duration")
-                                            .bg(None)
-                                            .border(None)
-                                            .min(0.0)
-                                            .speed(0.05)
-                                            .suffix(" s")
-                                            .precision(2)
-                                            .width(80.0)
-                                            .show();
-                                    });
+                                            ui.text("Rotation:").size(13.0).show();
+                                            ui.drag_value(&mut rotation, "txt_rotation")
+                                                .bg(None)
+                                                .border(None)
+                                                .speed(0.5)
+                                                .step(1.0)
+                                                .suffix("°")
+                                                .precision(0)
+                                                .width(80.0)
+                                                .show();
+                                        },
+                                    );
+
+                                    ui.spacing(8.0);
+
+                                    ui.container().row().gap(10.0).valign(Align::Center).show(
+                                        |ui| {
+                                            ui.container().width(70.0).show(|ui| {
+                                                ui.text("Opacity:").size(13.0).show();
+                                            });
+                                            ui.drag_value(&mut opacity, "txt_opacity")
+                                                .bg(None)
+                                                .border(None)
+                                                .range(0.0, 100.0)
+                                                .speed(0.2)
+                                                .suffix(" %")
+                                                .precision(1)
+                                                .width(90.0)
+                                                .show();
+
+                                            ui.text("Duration:").size(13.0).show();
+                                            ui.drag_value(&mut duration_sec, "txt_duration")
+                                                .bg(None)
+                                                .border(None)
+                                                .min(0.0)
+                                                .speed(0.05)
+                                                .suffix(" s")
+                                                .precision(2)
+                                                .width(80.0)
+                                                .show();
+                                        },
+                                    );
                                 });
 
                             ui.spacing(12.0);
@@ -1572,9 +1681,16 @@ mod tests {
                                 .show(|ui: &mut Ui| {
                                     ui.text("LIVE VALUE READOUT (PURE TEXT)").size(11.0).show();
                                     ui.spacing(10.0);
-                                    ui.text(&format!("Position:    X = {:.1} px,  Y = {:.1} px", pos_x, pos_y)).size(13.0).show();
+                                    ui.text(&format!(
+                                        "Position:    X = {:.1} px,  Y = {:.1} px",
+                                        pos_x, pos_y
+                                    ))
+                                    .size(13.0)
+                                    .show();
                                     ui.spacing(6.0);
-                                    ui.text(&format!("Scale:       {:.1} %", scale)).size(13.0).show();
+                                    ui.text(&format!("Scale:       {:.1} %", scale))
+                                        .size(13.0)
+                                        .show();
                                 });
                         });
                     });
@@ -1584,10 +1700,17 @@ mod tests {
         };
 
         // Frame 1: Layout
-        run_ui((0.0, 0.0), false, false,
-               &layout_cache, &mut next_layout_cache,
-               &screen_layout_cache, &mut next_screen_layout_cache,
-               &mut interaction_state, &mut focused_id);
+        run_ui(
+            (0.0, 0.0),
+            false,
+            false,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &mut interaction_state,
+            &mut focused_id,
+        );
 
         layout_cache = next_layout_cache.clone();
         screen_layout_cache = next_screen_layout_cache.clone();
@@ -1604,17 +1727,27 @@ mod tests {
         for (id, rect) in &screen_layout_cache {
             println!("  cache id: {:?} -> {:?}", id, rect);
         }
-        let scale_rect = screen_layout_cache.get(&scale_id).copied().expect("box_scale in layout cache");
+        let scale_rect = screen_layout_cache
+            .get(&scale_id)
+            .copied()
+            .expect("box_scale in layout cache");
         println!("scale_rect: {:?}", scale_rect);
         let click_x = scale_rect.origin.x + scale_rect.size.width / 2.0;
         let click_y = scale_rect.origin.y + scale_rect.size.height / 2.0;
         println!("click position: ({}, {})", click_x, click_y);
 
         // Frame 2: MouseDown
-        run_ui((click_x, click_y), true, true,
-               &layout_cache, &mut next_layout_cache,
-               &screen_layout_cache, &mut next_screen_layout_cache,
-               &mut interaction_state, &mut focused_id);
+        run_ui(
+            (click_x, click_y),
+            true,
+            true,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &mut interaction_state,
+            &mut focused_id,
+        );
 
         layout_cache = next_layout_cache.clone();
         screen_layout_cache = next_screen_layout_cache.clone();
@@ -1622,13 +1755,24 @@ mod tests {
         next_screen_layout_cache.clear();
 
         // Frame 3: MouseUp
-        run_ui((click_x, click_y), false, false,
-               &layout_cache, &mut next_layout_cache,
-               &screen_layout_cache, &mut next_screen_layout_cache,
-               &mut interaction_state, &mut focused_id);
+        run_ui(
+            (click_x, click_y),
+            false,
+            false,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &mut interaction_state,
+            &mut focused_id,
+        );
 
         let edit_mode_key = Id::from_u64(((scale_id.raw() & 0x00FF_FFFF_FFFF_FFFF) << 8) | 0x11);
-        let in_edit_mode = interaction_state.get(&edit_mode_key).copied().unwrap_or(0.0) > 0.5;
+        let in_edit_mode = interaction_state
+            .get(&edit_mode_key)
+            .copied()
+            .unwrap_or(0.0)
+            > 0.5;
         assert!(in_edit_mode, "box_scale must enter edit mode after click!");
 
         layout_cache = next_layout_cache.clone();
@@ -1637,13 +1781,27 @@ mod tests {
         next_screen_layout_cache.clear();
 
         // Frame 4: Redraw while editing
-        run_ui((click_x, click_y), false, false,
-               &layout_cache, &mut next_layout_cache,
-               &screen_layout_cache, &mut next_screen_layout_cache,
-               &mut interaction_state, &mut focused_id);
+        run_ui(
+            (click_x, click_y),
+            false,
+            false,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &mut interaction_state,
+            &mut focused_id,
+        );
 
-        let in_edit_mode_f4 = interaction_state.get(&edit_mode_key).copied().unwrap_or(0.0) > 0.5;
-        assert!(in_edit_mode_f4, "box_scale must STAY in edit mode in Frame 4!");
+        let in_edit_mode_f4 = interaction_state
+            .get(&edit_mode_key)
+            .copied()
+            .unwrap_or(0.0)
+            > 0.5;
+        assert!(
+            in_edit_mode_f4,
+            "box_scale must STAY in edit mode in Frame 4!"
+        );
     }
 
     #[test]
@@ -1661,13 +1819,28 @@ mod tests {
         let img = std::collections::HashMap::new();
 
         let mut ui = Ui::new(
-            1080, 720, 1.0, None, Vec::new(), None,
-            (0.0, 0.0), false,
-            &mut scroll, &mut cursor, &mut inter,
-            None, None, false, false, 0.0,
-            &l_cache, &mut nl_cache,
-            &sl_cache, &mut nsl_cache,
-            &ww_map, &mut nww_map,
+            1080,
+            720,
+            1.0,
+            None,
+            Vec::new(),
+            None,
+            (0.0, 0.0),
+            false,
+            &mut scroll,
+            &mut cursor,
+            &mut inter,
+            None,
+            None,
+            false,
+            false,
+            0.0,
+            &l_cache,
+            &mut nl_cache,
+            &sl_cache,
+            &mut nsl_cache,
+            &ww_map,
+            &mut nww_map,
             &img,
         );
 
@@ -1702,7 +1875,10 @@ mod tests {
         assert_eq!(builder.style.padding.right, 6.0);
         assert_eq!(builder.style.margin.top, 4.0);
         assert_eq!(builder.style.radius, [8.0; 4]);
-        assert_eq!(builder.style.bg, Some(Background::Solid(Color::rgb(0.1, 0.1, 0.15))));
+        assert_eq!(
+            builder.style.bg,
+            Some(Background::Solid(Color::rgb(0.1, 0.1, 0.15)))
+        );
         assert_eq!(builder.text_style.font_size, 13.0);
         assert_eq!(builder.text_style.color, Color::WHITE);
         assert!(builder.hover_state.is_some());

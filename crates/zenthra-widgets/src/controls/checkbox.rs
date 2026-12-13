@@ -2,7 +2,9 @@
 
 use crate::style_ext::BoxStyleExt;
 use crate::ui::{DrawCommand, RectDraw, TextDraw, Ui};
-use zenthra_core::{Background, Border, BoxStyle, Color, Id, Rect, Response, Role, SemanticNode, Styleable};
+use zenthra_core::{
+    Background, Border, BoxStyle, Color, Id, Rect, Response, Role, SemanticNode, Styleable,
+};
 
 pub struct CheckboxBuilder<'u, 'a, 'b> {
     ui: &'u mut Ui<'a>,
@@ -116,7 +118,6 @@ impl<'u, 'a, 'b> CheckboxBuilder<'u, 'a, 'b> {
         self
     }
 
-
     #[inline]
     pub fn glow(mut self, enabled: bool) -> Self {
         self.glow = enabled;
@@ -130,7 +131,6 @@ impl<'u, 'a, 'b> CheckboxBuilder<'u, 'a, 'b> {
         self
     }
 
-
     pub fn id(mut self, id: impl std::hash::Hash) -> Self {
         self.id = self.ui.id_from(id);
         self
@@ -140,11 +140,12 @@ impl<'u, 'a, 'b> CheckboxBuilder<'u, 'a, 'b> {
     where
         F: FnMut() + 'a,
     {
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Click = event {
-                f();
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Click = event {
+                    f();
+                }
+            });
         self
     }
 
@@ -152,11 +153,12 @@ impl<'u, 'a, 'b> CheckboxBuilder<'u, 'a, 'b> {
     where
         F: FnMut(bool) + 'a,
     {
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Change(crate::ui::EventValue::Bool(val)) = event {
-                f(*val);
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Change(crate::ui::EventValue::Bool(val)) = event {
+                    f(*val);
+                }
+            });
         self
     }
 
@@ -164,11 +166,12 @@ impl<'u, 'a, 'b> CheckboxBuilder<'u, 'a, 'b> {
     where
         F: FnMut(bool) + 'a,
     {
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Hover(hovered) = event {
-                f(*hovered);
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Hover(hovered) = event {
+                    f(*hovered);
+                }
+            });
         self
     }
 
@@ -189,8 +192,11 @@ impl<'u, 'a, 'b> CheckboxBuilder<'u, 'a, 'b> {
         let mut text_w = 0.0;
         let mut text_h = 0.0;
         if let Some(fs) = self.ui.font_system.as_ref() {
-            let mut adapter = zenthra_text::prelude::CosmicFontProvider::new_with_system(fs.clone());
-            let options = self.text_style.to_options(0.0, 0.0, self.ui.scale_factor, self.ui.font_scale);
+            let mut adapter =
+                zenthra_text::prelude::CosmicFontProvider::new_with_system(fs.clone());
+            let options =
+                self.text_style
+                    .to_options(0.0, 0.0, self.ui.scale_factor, self.ui.font_scale);
             let buffer = adapter.shape(&self.label, &options);
             let (cw, ch) = buffer.content_size();
             text_w = cw;
@@ -201,18 +207,29 @@ impl<'u, 'a, 'b> CheckboxBuilder<'u, 'a, 'b> {
         let total_h = box_h.max(text_h);
 
         // 2. Hit-testing (Use recorded layout for accurate positioning in containers)
-        let (actual_ox, actual_oy, actual_w, actual_h) = if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
-            (
-                rect.origin.x + self.ui.offset_x,
-                rect.origin.y + self.ui.offset_y,
-                if rect.size.width > 0.0 { rect.size.width } else { total_w },
-                if rect.size.height > 0.0 { rect.size.height } else { total_h }
-            )
-        } else {
-            (x + self.ui.offset_x, y + self.ui.offset_y, total_w, total_h)
-        };
+        let (actual_ox, actual_oy, actual_w, actual_h) =
+            if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
+                (
+                    rect.origin.x + self.ui.offset_x,
+                    rect.origin.y + self.ui.offset_y,
+                    if rect.size.width > 0.0 {
+                        rect.size.width
+                    } else {
+                        total_w
+                    },
+                    if rect.size.height > 0.0 {
+                        rect.size.height
+                    } else {
+                        total_h
+                    },
+                )
+            } else {
+                (x + self.ui.offset_x, y + self.ui.offset_y, total_w, total_h)
+            };
 
-        let is_hovered = self.ui.is_hovered_min(self.id, actual_ox, actual_oy, actual_w, actual_h, 44.0);
+        let is_hovered = self
+            .ui
+            .is_hovered_min(self.id, actual_ox, actual_oy, actual_w, actual_h, 44.0);
         let is_pressed = is_hovered && self.ui.mouse_down;
         let mut clicked = false;
 
@@ -220,24 +237,49 @@ impl<'u, 'a, 'b> CheckboxBuilder<'u, 'a, 'b> {
             self.ui.cursor_icon = crate::text::CursorIcon::Pointer;
         }
 
-        self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Hover(is_hovered));
+        self.ui
+            .dispatch_event(self.id, crate::ui::WidgetEvent::Hover(is_hovered));
 
         if self.ui.clicked && is_hovered {
             *self.value = !*self.value;
             self.ui.needs_redraw = true;
             clicked = true;
-            self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Click);
-            self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Change(crate::ui::EventValue::Bool(*self.value)));
+            self.ui
+                .dispatch_event(self.id, crate::ui::WidgetEvent::Click);
+            self.ui.dispatch_event(
+                self.id,
+                crate::ui::WidgetEvent::Change(crate::ui::EventValue::Bool(*self.value)),
+            );
         }
 
         // 3. Animation (Generic & Selection)
         let sel_target = if *self.value { 1.0 } else { 0.0 };
-        let current_sel = *self.ui.interaction_state.entry(self.id).or_insert(sel_target);
+        let current_sel = *self
+            .ui
+            .interaction_state
+            .entry(self.id)
+            .or_insert(sel_target);
 
         let hover_id = Id::from_u64(self.id.raw().wrapping_add(2000000));
-        let eff_hover_scale = self.hover_state.as_ref().map(|h| h.scale).filter(|&s| (s - 1.0).abs() > 0.001).unwrap_or(self.hover_scale);
-        let eff_pressed_scale = self.active_state.as_ref().map(|a| a.scale).filter(|&s| (s - 1.0).abs() > 0.001).unwrap_or(self.pressed_scale);
-        let hover_target = if is_pressed { eff_pressed_scale } else if is_hovered { eff_hover_scale } else { 1.0 };
+        let eff_hover_scale = self
+            .hover_state
+            .as_ref()
+            .map(|h| h.scale)
+            .filter(|&s| (s - 1.0).abs() > 0.001)
+            .unwrap_or(self.hover_scale);
+        let eff_pressed_scale = self
+            .active_state
+            .as_ref()
+            .map(|a| a.scale)
+            .filter(|&s| (s - 1.0).abs() > 0.001)
+            .unwrap_or(self.pressed_scale);
+        let hover_target = if is_pressed {
+            eff_pressed_scale
+        } else if is_hovered {
+            eff_hover_scale
+        } else {
+            1.0
+        };
         let current_scale = *self.ui.interaction_state.entry(hover_id).or_insert(1.0);
 
         let mut final_sel = current_sel;
@@ -262,7 +304,11 @@ impl<'u, 'a, 'b> CheckboxBuilder<'u, 'a, 'b> {
         }
 
         // Color Logic
-        let unchecked_bg = self.style.bg.clone().unwrap_or(Background::Solid(Color::TRANSPARENT));
+        let unchecked_bg = self
+            .style
+            .bg
+            .clone()
+            .unwrap_or(Background::Solid(Color::TRANSPARENT));
         let mut current_bg = if *self.value {
             Background::Solid(self.check_bg)
         } else {
@@ -328,7 +374,8 @@ impl<'u, 'a, 'b> CheckboxBuilder<'u, 'a, 'b> {
             let check_font_size = box_w * 0.8;
 
             if let Some(fs) = self.ui.font_system.as_ref() {
-                let mut adapter = zenthra_text::prelude::CosmicFontProvider::new_with_system(fs.clone());
+                let mut adapter =
+                    zenthra_text::prelude::CosmicFontProvider::new_with_system(fs.clone());
                 let options = zenthra_text::prelude::TextOptions::new().size(check_font_size);
                 let buffer = adapter.shape(check_str, &options);
                 let (cw, ch) = buffer.content_size();
@@ -360,7 +407,9 @@ impl<'u, 'a, 'b> CheckboxBuilder<'u, 'a, 'b> {
             }
         }
 
-        let mut text_opts = self.text_style.to_options(lx, ly, self.ui.scale_factor, self.ui.font_scale);
+        let mut text_opts =
+            self.text_style
+                .to_options(lx, ly, self.ui.scale_factor, self.ui.font_scale);
         text_opts.color = l_color;
 
         self.ui.draws.push(DrawCommand::Text(TextDraw {
@@ -377,7 +426,8 @@ impl<'u, 'a, 'b> CheckboxBuilder<'u, 'a, 'b> {
                 .with_value(if *self.value { 1.0 } else { 0.0 }),
         );
 
-        self.ui.record_layout(self.id, Rect::new(x, y, total_w, total_h));
+        self.ui
+            .record_layout(self.id, Rect::new(x, y, total_w, total_h));
         self.ui.advance(total_w, total_h, start_draw);
 
         Response {
@@ -413,13 +463,28 @@ mod tests {
         // 1. Unchecked Checkbox with shadow and border
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -435,7 +500,10 @@ mod tests {
             if let DrawCommand::Rect(rd) = &ui.draws[0] {
                 assert_eq!(rd.instance.color, Color::rgb(0.12, 0.12, 0.16).to_array());
                 assert_eq!(rd.instance.border_width, 1.0);
-                assert_eq!(rd.instance.border_color, Color::rgb(0.3, 0.35, 0.45).to_array());
+                assert_eq!(
+                    rd.instance.border_color,
+                    Color::rgb(0.3, 0.35, 0.45).to_array()
+                );
                 assert_eq!(rd.instance.radius, [4.0, 4.0, 4.0, 4.0]);
                 assert_eq!(rd.instance.shadow_color, [0.0, 0.0, 0.0, 0.5]);
             } else {
@@ -447,13 +515,28 @@ mod tests {
         {
             let mut checked_true = true;
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -476,17 +559,33 @@ mod tests {
         {
             let mut checked = false;
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
-            let cb = ui.checkbox(&mut checked, "Accept Terms")
+            let cb = ui
+                .checkbox(&mut checked, "Accept Terms")
                 .box_size(20.0)
                 .gap(12.0)
                 .border((Color::GREEN, 2.0, zenthra_core::BorderAlignment::Inside))
@@ -497,11 +596,20 @@ mod tests {
             assert_eq!(cb.style.width, Some(20.0));
             assert_eq!(cb.style.height, Some(20.0));
             assert_eq!(cb.gap, 12.0);
-            assert_eq!(cb.style.border, zenthra_core::Border::Solid(Color::GREEN, 2.0));
-            assert_eq!(cb.style.border_alignment, zenthra_core::BorderAlignment::Inside);
+            assert_eq!(
+                cb.style.border,
+                zenthra_core::Border::Solid(Color::GREEN, 2.0)
+            );
+            assert_eq!(
+                cb.style.border_alignment,
+                zenthra_core::BorderAlignment::Inside
+            );
             assert_eq!(cb.text_style.font_size, 16.0);
             assert_eq!(cb.text_style.color, Color::YELLOW);
-            assert_eq!(cb.text_style.font_weight, zenthra_text::prelude::FontWeight::SemiBold);
+            assert_eq!(
+                cb.text_style.font_weight,
+                zenthra_text::prelude::FontWeight::SemiBold
+            );
         }
     }
 }

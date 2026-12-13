@@ -1,6 +1,6 @@
-use std::collections::HashMap;
 use cosmic_text::CacheKey;
-use etagere::{AtlasAllocator, size2};
+use etagere::{size2, AtlasAllocator};
+use std::collections::HashMap;
 
 pub struct GlyphAtlas {
     pub texture: wgpu::Texture,
@@ -10,7 +10,6 @@ pub struct GlyphAtlas {
     cached: HashMap<CacheKey, crate::types::glyph::AtlasEntry>,
     size: u32,
 }
-
 
 impl GlyphAtlas {
     pub fn new(device: &wgpu::Device, size: u32) -> Self {
@@ -53,19 +52,23 @@ impl GlyphAtlas {
         self.cached.get(key)
     }
 
-
-    pub fn insert(&mut self, queue: &wgpu::Queue, key: CacheKey, glyph: &crate::types::glyph::RasterizedGlyph) -> crate::types::glyph::AtlasEntry {
+    pub fn insert(
+        &mut self,
+        queue: &wgpu::Queue,
+        key: CacheKey,
+        glyph: &crate::types::glyph::RasterizedGlyph,
+    ) -> crate::types::glyph::AtlasEntry {
         let width = glyph.width;
         let height = glyph.height;
 
         if width == 0 || height == 0 {
-             return crate::types::glyph::AtlasEntry {
+            return crate::types::glyph::AtlasEntry {
                 uv_pos: [0.0, 0.0],
                 uv_size: [0.0, 0.0],
                 pixel_size: [0.0, 0.0],
                 pixel_offset: [0.0, 0.0],
                 is_color: false,
-             };
+            };
         }
 
         // Add 1px padding on all sides to prevent bleeding
@@ -73,11 +76,13 @@ impl GlyphAtlas {
         let alloc_width = width as i32 + (pad * 2);
         let alloc_height = height as i32 + (pad * 2);
 
-        let allocation = self.allocator.allocate(size2(alloc_width, alloc_height))
+        let allocation = self
+            .allocator
+            .allocate(size2(alloc_width, alloc_height))
             .expect("Atlas out of space");
-        
+
         let rect = allocation.rectangle;
-        
+
         // The glyph itself starts at +1, +1 from the allocated rectangle
         let x = rect.min.x as u32 + pad as u32;
         let y = rect.min.y as u32 + pad as u32;
@@ -116,10 +121,7 @@ impl GlyphAtlas {
         );
 
         let entry = crate::types::glyph::AtlasEntry {
-            uv_pos: [
-                x as f32 / self.size as f32,
-                y as f32 / self.size as f32,
-            ],
+            uv_pos: [x as f32 / self.size as f32, y as f32 / self.size as f32],
             uv_size: [
                 width as f32 / self.size as f32,
                 height as f32 / self.size as f32,
@@ -129,12 +131,9 @@ impl GlyphAtlas {
             is_color: glyph.is_color,
         };
 
-        
         self.cached.insert(key, entry);
         entry
     }
-
-
 
     /// Clears the atlas and resets the allocator.
     pub fn clear(&mut self) {
@@ -142,4 +141,3 @@ impl GlyphAtlas {
         self.cached.clear();
     }
 }
-

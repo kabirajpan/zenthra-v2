@@ -1,5 +1,5 @@
-use std::sync::{Arc, RwLock};
 use crate::runtime::trigger_redraw_hook;
+use std::sync::{Arc, RwLock};
 
 /// Thread-safe reactive signal accessible across background threads (`Send` + `Sync`).
 pub struct ArcSignal<T: 'static> {
@@ -55,7 +55,11 @@ impl<T: Send + Sync + 'static> ArcSignal<T> {
 
     /// Subscribe a thread-safe listener callback.
     pub fn subscribe(&self, listener: impl Fn() + Send + Sync + 'static) {
-        self.inner.write().unwrap().listeners.push(Arc::new(listener));
+        self.inner
+            .write()
+            .unwrap()
+            .listeners
+            .push(Arc::new(listener));
     }
 
     /// Trigger notification listeners without holding lock during execution.

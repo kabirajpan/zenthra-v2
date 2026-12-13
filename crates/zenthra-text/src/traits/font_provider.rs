@@ -1,6 +1,6 @@
-use std::path::Path;
-use crate::types::options::TextOptions;
 use crate::primitives::shaped_buffer::ShapedBuffer;
+use crate::types::options::TextOptions;
+use std::path::Path;
 // Removed unused Attrs import
 
 /// A trait for components that can load fonts and shape text into glyphs.
@@ -25,7 +25,6 @@ pub trait FontProvider: Send + Sync {
     fn font_system(&self) -> std::sync::Arc<std::sync::Mutex<cosmic_text::FontSystem>>;
 }
 
-
 /// Basic vertical metrics for a font at a specific size.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FontMetrics {
@@ -39,4 +38,3 @@ impl FontMetrics {
         self.ascent - self.descent + self.line_gap
     }
 }
-

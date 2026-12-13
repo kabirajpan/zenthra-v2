@@ -30,7 +30,9 @@ pub fn compute_placement_pos(
             }
             Placement::Top => {
                 let y = anchor.origin.y - content_h - gap;
-                if y < 8.0 && anchor.origin.y + anchor.size.height + gap + content_h <= viewport_h - 8.0 {
+                if y < 8.0
+                    && anchor.origin.y + anchor.size.height + gap + content_h <= viewport_h - 8.0
+                {
                     chosen_placement = Placement::Bottom;
                 }
             }
@@ -42,7 +44,9 @@ pub fn compute_placement_pos(
             }
             Placement::Left => {
                 let x = anchor.origin.x - content_w - gap;
-                if x < 8.0 && anchor.origin.x + anchor.size.width + gap + content_w <= viewport_w - 8.0 {
+                if x < 8.0
+                    && anchor.origin.x + anchor.size.width + gap + content_w <= viewport_w - 8.0
+                {
                     chosen_placement = Placement::Right;
                 }
             }
@@ -335,18 +339,34 @@ mod tests {
         let img = HashMap::new();
 
         let mut ui = Ui::new(
-            800, 600, 1.0, None, Vec::new(), None,
-            (0.0, 0.0), false,
-            &mut scroll, &mut cursor, &mut inter,
-            None, None, false, false, 0.0,
-            &l_cache, &mut nl_cache,
-            &sl_cache, &mut nsl_cache,
-            &ww_map, &mut nww_map,
+            800,
+            600,
+            1.0,
+            None,
+            Vec::new(),
+            None,
+            (0.0, 0.0),
+            false,
+            &mut scroll,
+            &mut cursor,
+            &mut inter,
+            None,
+            None,
+            false,
+            false,
+            0.0,
+            &l_cache,
+            &mut nl_cache,
+            &sl_cache,
+            &mut nsl_cache,
+            &ww_map,
+            &mut nww_map,
             &img,
         );
 
         let anchor = Id::from_u64(12345);
-        let popover = ui.popover(anchor)
+        let popover = ui
+            .popover(anchor)
             .width(260.0)
             .height(180.0)
             .bg(Color::rgb(0.12, 0.13, 0.18))
@@ -357,8 +377,14 @@ mod tests {
 
         assert_eq!(popover.style.width, Some(260.0));
         assert_eq!(popover.style.height, Some(180.0));
-        assert_eq!(popover.style.bg, Some(Background::Solid(Color::rgb(0.12, 0.13, 0.18))));
-        assert_eq!(popover.style.border, Border::Solid(Color::rgb(0.3, 0.4, 0.6), 1.5));
+        assert_eq!(
+            popover.style.bg,
+            Some(Background::Solid(Color::rgb(0.12, 0.13, 0.18)))
+        );
+        assert_eq!(
+            popover.style.border,
+            Border::Solid(Color::rgb(0.3, 0.4, 0.6), 1.5)
+        );
         assert_eq!(popover.style.radius, [10.0; 4]);
         assert_eq!(popover.style.padding.top, 12.0);
         assert_eq!(popover.style.shadow_blur, 24.0);

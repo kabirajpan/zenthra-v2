@@ -151,6 +151,7 @@ pub struct Ui<'a> {
     pub skip_clip_stack: Vec<bool>,
     pub current_viewport: Rect,
     pub window_overlays: Vec<(Id, Vec<DrawCommand>)>,
+    pub deferred_overlays: Vec<DrawCommand>,
     pub current_window_id: Option<Id>,
     pub widget_window_map: &'a std::collections::HashMap<Id, Id>,
     pub next_widget_window_map: &'a mut std::collections::HashMap<Id, Id>,
@@ -391,6 +392,7 @@ impl<'a> Ui<'a> {
             skip_clip_stack: Vec::new(),
             current_viewport: Rect::new(0.0, 0.0, width as f32, height as f32),
             window_overlays: Vec::new(),
+            deferred_overlays: Vec::new(),
             current_window_id: None,
             widget_window_map,
             next_widget_window_map,
@@ -1082,24 +1084,31 @@ impl<'a> Ui<'a> {
             return false;
         }
 
-        let is_in = if let Some(screen_rect) = self.screen_layout_cache.get(&id) {
-            self.mouse_in_rect_min(
+        let (wx, wy, ww, wh) = if let Some(screen_rect) = self.screen_layout_cache.get(&id) {
+            (
                 screen_rect.origin.x,
                 screen_rect.origin.y,
                 screen_rect.size.width,
                 screen_rect.size.height,
-                min_size,
             )
         } else if let Some((rect, _)) = self.get_recorded_layout(id) {
-            self.mouse_in_rect_min(
+            (
                 rect.origin.x + self.offset_x,
                 rect.origin.y + self.offset_y,
                 rect.size.width,
                 rect.size.height,
-                min_size,
             )
-        } else if fallback_w > 0.0 && fallback_h > 0.0 {
-            self.mouse_in_rect_min(fallback_x, fallback_y, fallback_w, fallback_h, min_size)
+        } else {
+            (fallback_x, fallback_y, fallback_w, fallback_h)
+        };
+        let clipped_out = ww > 0.0
+            && wh > 0.0
+            && (wx + ww <= self.current_viewport.origin.x
+                || wx >= self.current_viewport.origin.x + self.current_viewport.size.width
+                || wy + wh <= self.current_viewport.origin.y
+                || wy >= self.current_viewport.origin.y + self.current_viewport.size.height);
+        let is_in = if !clipped_out && ww > 0.0 && wh > 0.0 {
+            self.mouse_in_rect_min(wx, wy, ww, wh, min_size)
         } else {
             false
         };
@@ -1151,11 +1160,18 @@ impl<'a> Ui<'a> {
         F: FnOnce(&mut Ui),
     {
         let already_swapped = self.skip_clip_stack.last().cloned().unwrap_or(false);
+        let saved_offset_x = self.offset_x;
+        let saved_offset_y = self.offset_y;
 
-        if !already_swapped {
+        let saved_draws = if already_swapped {
+            // Isolate nested overlay draws from enclosing clipped/scrolled containers so
+            // floating modals/dropdowns inside panels are never cut off by parent clips.
+            Some(std::mem::take(&mut self.draws))
+        } else {
             // Swap draws and overlays so that any pushes to self.draws go to self.overlays
             std::mem::swap(&mut self.draws, &mut self.overlays);
-        }
+            None
+        };
 
         self.skip_clip_stack.push(true);
         let prev_viewport = self.current_viewport;
@@ -1171,9 +1187,20 @@ impl<'a> Ui<'a> {
         self.current_viewport = prev_viewport;
         self.skip_clip_stack.pop();
 
-        if !already_swapped {
+        if let Some(prev_draws) = saved_draws {
+            let mut nested = std::mem::replace(&mut self.draws, prev_draws);
+            if saved_offset_x != 0.0 || saved_offset_y != 0.0 {
+                for draw in &mut nested {
+                    crate::container::offset_draw(draw, saved_offset_x, saved_offset_y);
+                }
+            }
+            self.deferred_overlays.append(&mut nested);
+        } else {
             // Swap back to restore self.draws and commit new draws to self.overlays
             std::mem::swap(&mut self.draws, &mut self.overlays);
+            if !self.deferred_overlays.is_empty() {
+                self.overlays.append(&mut self.deferred_overlays);
+            }
         }
     }
 

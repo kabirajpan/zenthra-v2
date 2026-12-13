@@ -7,4 +7,3 @@ pub trait Rasterizer: Send + Sync {
     /// Returns None if the glyph could not be rasterized.
     fn rasterize(&mut self, glyph: &ShapedGlyph) -> Option<RasterizedGlyph>;
 }
-

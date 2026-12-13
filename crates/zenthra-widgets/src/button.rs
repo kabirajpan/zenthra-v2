@@ -1,8 +1,8 @@
 // crates/zenthra-widgets/src/button.rs
 
+use crate::style_ext::BoxStyleExt;
 use crate::ui::{DrawCommand, RectDraw, TextDraw, Ui};
 use zenthra_core::{BoxStyle, Color, EdgeInsets, Id, Rect, Role, SemanticNode, Styleable};
-use crate::style_ext::BoxStyleExt;
 
 pub struct ButtonBuilder<'u, 'a> {
     ui: &'u mut Ui<'a>,
@@ -91,7 +91,6 @@ impl<'u, 'a> ButtonBuilder<'u, 'a> {
         self
     }
 
-
     pub fn render_mode(mut self, mode: zenthra_core::RenderMode) -> Self {
         self.render_mode = Some(mode);
         self
@@ -106,11 +105,12 @@ impl<'u, 'a> ButtonBuilder<'u, 'a> {
     where
         F: FnMut() + 'a,
     {
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Click = event {
-                f();
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Click = event {
+                    f();
+                }
+            });
         self
     }
 
@@ -118,11 +118,12 @@ impl<'u, 'a> ButtonBuilder<'u, 'a> {
     where
         F: FnMut(bool) + 'a,
     {
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Hover(hovered) = event {
-                f(*hovered);
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Hover(hovered) = event {
+                    f(*hovered);
+                }
+            });
         self
     }
 
@@ -154,7 +155,9 @@ impl<'u, 'a> ButtonBuilder<'u, 'a> {
         if let Some(fs) = self.ui.font_system.as_ref() {
             let mut adapter =
                 zenthra_text::prelude::CosmicFontProvider::new_with_system(fs.clone());
-            let options = self.text_style.to_options(0.0, 0.0, self.ui.scale_factor, self.ui.font_scale);
+            let options =
+                self.text_style
+                    .to_options(0.0, 0.0, self.ui.scale_factor, self.ui.font_scale);
             let buffer = adapter.shape(&self.label, &options);
             let (cw, ch) = buffer.content_size();
             text_w = cw;
@@ -164,41 +167,59 @@ impl<'u, 'a> ButtonBuilder<'u, 'a> {
         let mut final_w = if self.style.fill_x {
             (self.ui.available_width - self.style.margin.horizontal()).max(0.0)
         } else {
-            self.style.width.unwrap_or(text_w + self.style.padding.horizontal())
+            self.style
+                .width
+                .unwrap_or(text_w + self.style.padding.horizontal())
         };
         let mut final_h = if self.style.fill_y {
-            (self.ui.max_y - y - margin_bottom).max(self.style.height.unwrap_or(text_h + self.style.padding.vertical()))
+            (self.ui.max_y - y - margin_bottom).max(
+                self.style
+                    .height
+                    .unwrap_or(text_h + self.style.padding.vertical()),
+            )
         } else {
-            self.style.height.unwrap_or(text_h + self.style.padding.vertical())
+            self.style
+                .height
+                .unwrap_or(text_h + self.style.padding.vertical())
         };
 
-        if let Some(min_w) = self.style.min_width { final_w = final_w.max(min_w); }
-        if let Some(max_w) = self.style.max_width { final_w = final_w.min(max_w); }
-        if let Some(min_h) = self.style.min_height { final_h = final_h.max(min_h); }
-        if let Some(max_h) = self.style.max_height { final_h = final_h.min(max_h); }
+        if let Some(min_w) = self.style.min_width {
+            final_w = final_w.max(min_w);
+        }
+        if let Some(max_w) = self.style.max_width {
+            final_w = final_w.min(max_w);
+        }
+        if let Some(min_h) = self.style.min_height {
+            final_h = final_h.max(min_h);
+        }
+        if let Some(max_h) = self.style.max_height {
+            final_h = final_h.min(max_h);
+        }
 
         // 2. Hit-testing with recorded layout support
         let (actual_ox, actual_oy) = if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
-            (rect.origin.x + self.ui.offset_x, rect.origin.y + self.ui.offset_y)
+            (
+                rect.origin.x + self.ui.offset_x,
+                rect.origin.y + self.ui.offset_y,
+            )
         } else {
             (x + self.ui.offset_x, y + self.ui.offset_y)
         };
 
         let min_size = self.min_touch_size.unwrap_or({
             #[cfg(target_os = "android")]
-            { 44.0 }
+            {
+                44.0
+            }
             #[cfg(not(target_os = "android"))]
-            { 0.0 }
+            {
+                0.0
+            }
         });
 
-        let is_hovered = self.ui.is_hovered_min(
-            self.id,
-            actual_ox,
-            actual_oy,
-            final_w,
-            final_h,
-            min_size,
-        );
+        let is_hovered = self
+            .ui
+            .is_hovered_min(self.id, actual_ox, actual_oy, final_w, final_h, min_size);
 
         let is_pressed = if self.ui.mouse_down {
             if self.ui.active_widget_id == Some(self.id) {
@@ -214,7 +235,11 @@ impl<'u, 'a> ButtonBuilder<'u, 'a> {
         };
 
         if is_hovered {
-            let eff_cursor = self.hover_state.as_ref().and_then(|h| h.cursor).unwrap_or(crate::text::CursorIcon::Pointer);
+            let eff_cursor = self
+                .hover_state
+                .as_ref()
+                .and_then(|h| h.cursor)
+                .unwrap_or(crate::text::CursorIcon::Pointer);
             self.ui.cursor_icon = eff_cursor;
 
             if let Some(ref tip) = self.hover_state.as_ref().and_then(|h| h.tooltip.as_ref()) {
@@ -229,10 +254,12 @@ impl<'u, 'a> ButtonBuilder<'u, 'a> {
         }
 
         // Dispatch events
-        self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Hover(is_hovered));
+        self.ui
+            .dispatch_event(self.id, crate::ui::WidgetEvent::Hover(is_hovered));
 
         if clicked {
-            self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Click);
+            self.ui
+                .dispatch_event(self.id, crate::ui::WidgetEvent::Click);
         }
 
         let active_overrides = self.active_state.as_ref();
@@ -240,40 +267,54 @@ impl<'u, 'a> ButtonBuilder<'u, 'a> {
 
         // 3. Determine effective background and border based on state
         let effective_bg = if is_pressed {
-            active_overrides.and_then(|o| o.style.bg.as_ref())
+            active_overrides
+                .and_then(|o| o.style.bg.as_ref())
                 .or(hover_overrides.and_then(|o| o.style.bg.as_ref()))
                 .or(self.style.bg.as_ref())
         } else if is_hovered {
-            hover_overrides.and_then(|o| o.style.bg.as_ref())
+            hover_overrides
+                .and_then(|o| o.style.bg.as_ref())
                 .or(self.style.bg.as_ref())
         } else {
             self.style.bg.as_ref()
         };
 
         let effective_border_w = if is_pressed {
-            active_overrides.map(|o| o.style.border_width()).filter(|&w| w > 0.0)
+            active_overrides
+                .map(|o| o.style.border_width())
+                .filter(|&w| w > 0.0)
                 .unwrap_or_else(|| self.style.border_width())
         } else if is_hovered {
-            hover_overrides.map(|o| o.style.border_width()).filter(|&w| w > 0.0)
+            hover_overrides
+                .map(|o| o.style.border_width())
+                .filter(|&w| w > 0.0)
                 .unwrap_or_else(|| self.style.border_width())
         } else {
             self.style.border_width()
         };
 
         let effective_border_c = if is_pressed {
-            active_overrides.and_then(|o| o.style.border_color())
+            active_overrides
+                .and_then(|o| o.style.border_color())
                 .or_else(|| self.style.border_color())
         } else if is_hovered {
-            hover_overrides.and_then(|o| o.style.border_color())
+            hover_overrides
+                .and_then(|o| o.style.border_color())
                 .or_else(|| self.style.border_color())
         } else {
             self.style.border_color()
         };
 
         let eff_scale = if is_pressed {
-            active_overrides.map(|o| o.scale).filter(|&s| (s - 1.0).abs() > f32::EPSILON).unwrap_or(1.0)
+            active_overrides
+                .map(|o| o.scale)
+                .filter(|&s| (s - 1.0).abs() > f32::EPSILON)
+                .unwrap_or(1.0)
         } else if is_hovered {
-            hover_overrides.map(|o| o.scale).filter(|&s| (s - 1.0).abs() > f32::EPSILON).unwrap_or(1.0)
+            hover_overrides
+                .map(|o| o.scale)
+                .filter(|&s| (s - 1.0).abs() > f32::EPSILON)
+                .unwrap_or(1.0)
         } else {
             1.0
         };
@@ -296,7 +337,9 @@ impl<'u, 'a> ButtonBuilder<'u, 'a> {
             Some(effective_border_w),
             1.0,
         );
-        self.ui.draws.push(DrawCommand::Rect(RectDraw { instance: rect_inst }));
+        self.ui.draws.push(DrawCommand::Rect(RectDraw {
+            instance: rect_inst,
+        }));
 
         // 5. Draw Text (aligned inside allocated button bounds)
         let tx = match self.align {
@@ -306,9 +349,13 @@ impl<'u, 'a> ButtonBuilder<'u, 'a> {
         };
         let ty = (y + (final_h - text_h) / 2.0).round();
 
-        let mut text_opts = self.text_style.to_options(tx, ty, self.ui.scale_factor, self.ui.font_scale);
+        let mut text_opts =
+            self.text_style
+                .to_options(tx, ty, self.ui.scale_factor, self.ui.font_scale);
         let effective_text_color = if is_hovered {
-            hover_overrides.and_then(|o| o.text_color).unwrap_or(self.text_style.color)
+            hover_overrides
+                .and_then(|o| o.text_color)
+                .unwrap_or(self.text_style.color)
         } else {
             self.text_style.color
         };
@@ -335,7 +382,11 @@ impl<'u, 'a> ButtonBuilder<'u, 'a> {
 
         self.ui
             .record_layout(self.id, Rect::new(x, y, final_w, final_h));
-        self.ui.advance(final_w + self.style.margin.horizontal(), final_h + self.style.margin.vertical(), start_draw);
+        self.ui.advance(
+            final_w + self.style.margin.horizontal(),
+            final_h + self.style.margin.vertical(),
+            start_draw,
+        );
 
         if self.render_mode.is_some() {
             self.ui.render_mode_stack.pop();
@@ -372,13 +423,28 @@ mod tests {
         // 1. Standard Raised Button from docs/api/container.md Section 3.4
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -389,11 +455,18 @@ mod tests {
                 .shadow(Color::rgba(0.0, 0.0, 0.0, 0.5), 0.0, 2.0, 4.0)
                 .show();
 
-            assert_eq!(ui.draws.len(), 2, "Expected 1 RectDraw background and 1 TextDraw");
+            assert_eq!(
+                ui.draws.len(),
+                2,
+                "Expected 1 RectDraw background and 1 TextDraw"
+            );
             if let DrawCommand::Rect(rd) = &ui.draws[0] {
                 assert_eq!(rd.instance.color, Color::rgb(0.20, 0.40, 0.85).to_array());
                 assert_eq!(rd.instance.border_width, 1.0);
-                assert_eq!(rd.instance.border_color, Color::rgb(0.30, 0.50, 0.95).to_array());
+                assert_eq!(
+                    rd.instance.border_color,
+                    Color::rgb(0.30, 0.50, 0.95).to_array()
+                );
                 assert_eq!(rd.instance.radius, [6.0, 6.0, 6.0, 6.0]);
                 assert_eq!(rd.instance.shadow_color, [0.0, 0.0, 0.0, 0.5]);
             } else {
@@ -404,13 +477,28 @@ mod tests {
         // 2. Ghost / Text-Only Button (Link Style) from Section 3.4
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -432,38 +520,73 @@ mod tests {
         // 3. Button with idle border and Style::border(Border::None) hover override
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
-            let btn = ui.button("Interactive")
+            let btn = ui
+                .button("Interactive")
                 .border((Color::WHITE, 1.0))
                 .hover(crate::macros::Style::border(zenthra_core::Border::None));
 
             assert!(btn.hover_state.is_some());
-            assert_eq!(btn.hover_state.as_ref().unwrap().style.border, zenthra_core::Border::None);
+            assert_eq!(
+                btn.hover_state.as_ref().unwrap().style.border,
+                zenthra_core::Border::None
+            );
         }
 
         // 4. BoxStyle unification on ButtonBuilder
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
-            let btn = ui.button("Styled")
+            let btn = ui
+                .button("Styled")
                 .width(180.0)
                 .height(45.0)
                 .padding_all(10.0)
@@ -475,8 +598,14 @@ mod tests {
             assert_eq!(btn.style.height, Some(45.0));
             assert_eq!(btn.style.padding, EdgeInsets::all(10.0));
             assert_eq!(btn.style.radius, [8.0, 8.0, 4.0, 4.0]);
-            assert_eq!(btn.style.bg, Some(zenthra_core::Background::Solid(Color::RED)));
-            assert_eq!(btn.style.border, zenthra_core::Border::Solid(Color::BLUE, 2.0));
+            assert_eq!(
+                btn.style.bg,
+                Some(zenthra_core::Background::Solid(Color::RED))
+            );
+            assert_eq!(
+                btn.style.border,
+                zenthra_core::Border::Solid(Color::BLUE, 2.0)
+            );
 
             let mut custom_style = BoxStyle::new();
             custom_style.fill_x = true;
@@ -487,27 +616,52 @@ mod tests {
         // 5. Unified IntoBorder 3-tuple and typography on Button
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
-            let btn = ui.button("Save")
+            let btn = ui
+                .button("Save")
                 .border((Color::GREEN, 2.0, zenthra_core::BorderAlignment::Outside))
                 .size(16.0)
                 .color(Color::YELLOW)
                 .font_weight(600);
 
-            assert_eq!(btn.style.border, zenthra_core::Border::Solid(Color::GREEN, 2.0));
-            assert_eq!(btn.style.border_alignment, zenthra_core::BorderAlignment::Outside);
+            assert_eq!(
+                btn.style.border,
+                zenthra_core::Border::Solid(Color::GREEN, 2.0)
+            );
+            assert_eq!(
+                btn.style.border_alignment,
+                zenthra_core::BorderAlignment::Outside
+            );
             assert_eq!(btn.text_style.font_size, 16.0);
             assert_eq!(btn.text_style.color, Color::YELLOW);
-            assert_eq!(btn.text_style.font_weight, zenthra_text::prelude::FontWeight::SemiBold);
+            assert_eq!(
+                btn.text_style.font_weight,
+                zenthra_text::prelude::FontWeight::SemiBold
+            );
         }
     }
 }

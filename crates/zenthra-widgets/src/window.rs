@@ -1,8 +1,8 @@
 // crates/zenthra-widgets/src/window.rs
 
-use crate::ui::{Ui, DrawCommand};
 use crate::macros::Style;
-use zenthra_core::{Color, Id, Response, Align};
+use crate::ui::{DrawCommand, Ui};
+use zenthra_core::{Align, Color, Id, Response};
 
 pub struct FloatingWindowBuilder<'u, 'a, 'b> {
     ui: &'u mut Ui<'a>,
@@ -10,7 +10,7 @@ pub struct FloatingWindowBuilder<'u, 'a, 'b> {
     title: String,
     is_open: &'b mut bool,
     pos: &'b mut [f32; 2],
-    
+
     // Styling
     width: f32,
     height: f32,
@@ -26,7 +26,7 @@ pub struct FloatingWindowBuilder<'u, 'a, 'b> {
     header_bg: zenthra_core::Background,
     header_text_color: Color,
     header_height: f32,
-    
+
     closable: bool,
     modal: bool,
     light_dismiss: bool,
@@ -35,7 +35,12 @@ pub struct FloatingWindowBuilder<'u, 'a, 'b> {
 }
 
 impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
-    pub fn new(ui: &'u mut Ui<'a>, title: &str, is_open: &'b mut bool, pos: &'b mut [f32; 2]) -> Self {
+    pub fn new(
+        ui: &'u mut Ui<'a>,
+        title: &str,
+        is_open: &'b mut bool,
+        pos: &'b mut [f32; 2],
+    ) -> Self {
         let id = ui.id();
         Self {
             ui,
@@ -43,7 +48,7 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
             title: title.to_string(),
             is_open,
             pos,
-            
+
             width: 320.0,
             height: 400.0,
             bg: Color::rgb(0.1, 0.1, 0.12).into(),
@@ -57,7 +62,7 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
             header_bg: Color::rgb(0.15, 0.15, 0.18).into(),
             header_text_color: Color::WHITE,
             header_height: 40.0,
-            
+
             closable: true,
             modal: false,
             light_dismiss: false,
@@ -147,8 +152,9 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
         self
     }
 
-    pub fn show<F>(self, content: F) -> Response 
-    where F: FnOnce(&mut Ui)
+    pub fn show<F>(self, content: F) -> Response
+    where
+        F: FnOnce(&mut Ui),
     {
         let id = self.id;
         let z_key = crate::ui::z_key(id);
@@ -165,7 +171,13 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
                 self.ui.modal_active = false;
                 self.ui.modal_window_id = None;
             }
-            return Response { clicked: false, hovered: false, pressed: false, submitted: false, changed: false };
+            return Response {
+                clicked: false,
+                hovered: false,
+                pressed: false,
+                submitted: false,
+                changed: false,
+            };
         }
 
         let drag_id = Id::from_u64((id.raw() << 8) | 1);
@@ -175,7 +187,13 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
             self.ui.interaction_state.insert(z_key, custom_z);
         } else if !self.ui.interaction_state.contains_key(&z_key) {
             let max_z_key = Id::from_u64(999999999);
-            let max_z = self.ui.interaction_state.get(&max_z_key).copied().unwrap_or(20.0).max(20.0);
+            let max_z = self
+                .ui
+                .interaction_state
+                .get(&max_z_key)
+                .copied()
+                .unwrap_or(20.0)
+                .max(20.0);
             let new_z = (max_z + 1.0).min(39.0);
             self.ui.interaction_state.insert(max_z_key, new_z);
             self.ui.interaction_state.insert(z_key, new_z);
@@ -183,7 +201,9 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
         }
 
         // Store modal & overlay state
-        self.ui.interaction_state.insert(modal_key, if self.modal { 1.0 } else { 0.0 });
+        self.ui
+            .interaction_state
+            .insert(modal_key, if self.modal { 1.0 } else { 0.0 });
         self.ui.interaction_state.insert(overlay_key, 1.0);
         self.ui.active_overlays.push(id);
         if self.modal {
@@ -191,17 +211,27 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
             self.ui.modal_window_id = Some(id);
         }
 
-        let mut is_dragging = self.ui.interaction_state.get(&drag_id).map(|&v| v > 0.5).unwrap_or(false);
+        let mut is_dragging = self
+            .ui
+            .interaction_state
+            .get(&drag_id)
+            .map(|&v| v > 0.5)
+            .unwrap_or(false);
 
         // Window position
         let win_x = self.pos[0];
         let win_y = self.pos[1];
 
         // Register window bounding box so occlusion detection knows its bounds immediately
-        self.ui.record_layout(id, zenthra_core::Rect::new(win_x, win_y, self.width, self.height));
+        self.ui.record_layout(
+            id,
+            zenthra_core::Rect::new(win_x, win_y, self.width, self.height),
+        );
 
         // Is hovered check (uses occlusion detection internally)
-        let is_hovered = self.ui.is_hovered(id, win_x, win_y, self.width, self.height);
+        let is_hovered = self
+            .ui
+            .is_hovered(id, win_x, win_y, self.width, self.height);
 
         // Check if the window was already open in the previous frame
         let was_already_open = self.ui.interaction_state.insert(opened_key, 1.0).is_some();
@@ -219,13 +249,25 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
                 self.ui.modal_window_id = None;
             }
             self.ui.needs_redraw = true;
-            return Response { clicked: true, hovered: false, pressed: false, submitted: false, changed: false };
+            return Response {
+                clicked: true,
+                hovered: false,
+                pressed: false,
+                submitted: false,
+                changed: false,
+            };
         }
 
         // Active focus z-order promotion logic
         if self.ui.clicked && is_hovered {
             let max_z_key = Id::from_u64(999999999);
-            let max_z = self.ui.interaction_state.get(&max_z_key).copied().unwrap_or(20.0).max(20.0);
+            let max_z = self
+                .ui
+                .interaction_state
+                .get(&max_z_key)
+                .copied()
+                .unwrap_or(20.0)
+                .max(20.0);
             let new_z = (max_z + 1.0).min(39.0);
             self.ui.interaction_state.insert(max_z_key, new_z);
             self.ui.interaction_state.insert(z_key, new_z);
@@ -238,7 +280,7 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
         let is_open = self.is_open;
         let pos = self.pos;
         let ui = self.ui;
-        
+
         let title = self.title;
         let modal = self.modal;
         let closable = self.closable;
@@ -263,25 +305,27 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
         ui.overlay(|ui| {
             // Draw modal backdrop if modal
             if modal {
-                ui.draws.push(crate::ui::DrawCommand::Rect(crate::ui::RectDraw {
-                    instance: zenthra_render::RectInstance {
-                        pos: [0.0, 0.0],
-                        size: [ui.width, ui.height],
-                        color: Color::rgba(0.0, 0.0, 0.0, 0.4).to_array(),
-                        radius: [0.0; 4],
-                        border_width: 0.0,
-                        border_color: Color::TRANSPARENT.to_array(),
-                        shadow_color: Color::TRANSPARENT.to_array(),
-                        shadow_offset: [0.0, 0.0],
-                        shadow_blur: 0.0,
-                        clip_rect: [0.0, 0.0, 9999.0, 9999.0],
-                        ..Default::default()
-                    }
-                }));
+                ui.draws
+                    .push(crate::ui::DrawCommand::Rect(crate::ui::RectDraw {
+                        instance: zenthra_render::RectInstance {
+                            pos: [0.0, 0.0],
+                            size: [ui.width, ui.height],
+                            color: Color::rgba(0.0, 0.0, 0.0, 0.4).to_array(),
+                            radius: [0.0; 4],
+                            border_width: 0.0,
+                            border_color: Color::TRANSPARENT.to_array(),
+                            shadow_color: Color::TRANSPARENT.to_array(),
+                            shadow_offset: [0.0, 0.0],
+                            shadow_blur: 0.0,
+                            clip_rect: [0.0, 0.0, 9999.0, 9999.0],
+                            ..Default::default()
+                        },
+                    }));
             }
 
             let win_z = ui.interaction_state.get(&z_key).copied().unwrap_or(20.0);
-            let mut container = ui.container()
+            let mut container = ui
+                .container()
                 .raw_id(id)
                 .overlay()
                 .z_index(win_z)
@@ -291,89 +335,96 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
                 .bg(bg)
                 .border((border_color, border_width))
                 .radius_all(radius)
-                .shadow(shadow_color, shadow_offset[0], shadow_offset[1], shadow_blur)
+                .shadow(
+                    shadow_color,
+                    shadow_offset[0],
+                    shadow_offset[1],
+                    shadow_blur,
+                )
                 .clip(true);
             if let Some(ref filter) = self.backdrop_filter {
                 container = container.backdrop_filter(filter.clone());
             }
             container.show(|ui| {
-                    let mut close_clicked = false;
-                    let header_c = ui.container()
-                        .fill_x()
-                        .height(header_height)
-                        .bg(header_bg)
-                        .padding_x(15.0)
-                        .row()
-                        .halign(Align::SpaceBetween)
-                        .valign(Align::Center);
-                    let header_res = header_c.show(|ui| {
-                            // Left spacer to balance close button width for centering
-                            ui.spacing(20.0);
+                let mut close_clicked = false;
+                let header_c = ui
+                    .container()
+                    .fill_x()
+                    .height(header_height)
+                    .bg(header_bg)
+                    .padding_x(15.0)
+                    .row()
+                    .halign(Align::SpaceBetween)
+                    .valign(Align::Center);
+                let header_res = header_c.show(|ui| {
+                    // Left spacer to balance close button width for centering
+                    ui.spacing(20.0);
 
-                            ui.text(&title)
-                                .color(header_text_color)
-                                .font_weight(zenthra_text::prelude::FontWeight::Bold)
-                                .show();
-                            
-                            if closable {
-                                if ui.button("×")
-                                    .bg(Color::TRANSPARENT)
-                                    .hover(Style::bg(Color::rgba(1.0, 1.0, 1.0, 0.1)))
-                                    .color(header_text_color)
-                                    .padding(4.0, 8.0, 4.0, 8.0)
-                                    .radius_all(4.0)
-                                    .size(16.0)
-                                    .show()
-                                    .clicked 
-                                {
-                                    close_clicked = true;
-                                }
-                            } else {
-                                ui.spacing(20.0);
-                            }
-                        });
+                    ui.text(&title)
+                        .color(header_text_color)
+                        .font_weight(zenthra_text::prelude::FontWeight::Bold)
+                        .show();
 
-                    if close_clicked {
-                        *is_open = false;
-                        ui.request_redraw();
-                    }
-
-                    // --- Dragging Logic ---
-                    if header_res.pressed && ui.clicked && !close_clicked {
-                        if !is_dragging {
-                            is_dragging = true;
-                            ui.interaction_state.insert(drag_id, 1.0);
-                            // Store drag offset in interaction state
-                            let ox_id = Id::from_u64((id.raw() << 8) | 2);
-                            let oy_id = Id::from_u64((id.raw() << 8) | 3);
-                            ui.interaction_state.insert(ox_id, ui.mouse_x - win_x);
-                            ui.interaction_state.insert(oy_id, ui.mouse_y - win_y);
+                    if closable {
+                        if ui
+                            .button("×")
+                            .bg(Color::TRANSPARENT)
+                            .hover(Style::bg(Color::rgba(1.0, 1.0, 1.0, 0.1)))
+                            .color(header_text_color)
+                            .padding(4.0, 8.0, 4.0, 8.0)
+                            .radius_all(4.0)
+                            .size(16.0)
+                            .show()
+                            .clicked
+                        {
+                            close_clicked = true;
                         }
+                    } else {
+                        ui.spacing(20.0);
                     }
-
-                    if is_dragging {
-                        if ui.mouse_down {
-                            let ox_id = Id::from_u64((id.raw() << 8) | 2);
-                            let oy_id = Id::from_u64((id.raw() << 8) | 3);
-                            let ox = ui.interaction_state.get(&ox_id).cloned().unwrap_or(0.0);
-                            let oy = ui.interaction_state.get(&oy_id).cloned().unwrap_or(0.0);
-                            
-                            pos[0] = ui.mouse_x - ox;
-                            pos[1] = ui.mouse_y - oy;
-                            ui.request_redraw();
-                        } else {
-                            is_dragging = false;
-                            ui.interaction_state.insert(drag_id, 0.0);
-                        }
-                    }
-
-                    // --- Content ---
-                    ui.container()
-                        .fill_x()
-                        .fill_y()
-                        .padding_all(15.0)
-                        .show(content);
                 });
+
+                if close_clicked {
+                    *is_open = false;
+                    ui.request_redraw();
+                }
+
+                // --- Dragging Logic ---
+                if header_res.pressed && ui.clicked && !close_clicked {
+                    if !is_dragging {
+                        is_dragging = true;
+                        ui.interaction_state.insert(drag_id, 1.0);
+                        // Store drag offset in interaction state
+                        let ox_id = Id::from_u64((id.raw() << 8) | 2);
+                        let oy_id = Id::from_u64((id.raw() << 8) | 3);
+                        ui.interaction_state.insert(ox_id, ui.mouse_x - win_x);
+                        ui.interaction_state.insert(oy_id, ui.mouse_y - win_y);
+                    }
+                }
+
+                if is_dragging {
+                    if ui.mouse_down {
+                        let ox_id = Id::from_u64((id.raw() << 8) | 2);
+                        let oy_id = Id::from_u64((id.raw() << 8) | 3);
+                        let ox = ui.interaction_state.get(&ox_id).cloned().unwrap_or(0.0);
+                        let oy = ui.interaction_state.get(&oy_id).cloned().unwrap_or(0.0);
+
+                        pos[0] = ui.mouse_x - ox;
+                        pos[1] = ui.mouse_y - oy;
+                        ui.request_redraw();
+                    } else {
+                        is_dragging = false;
+                        ui.interaction_state.insert(drag_id, 0.0);
+                    }
+                }
+
+                // --- Content ---
+                ui.container()
+                    .fill_x()
+                    .fill_y()
+                    .padding_all(15.0)
+                    .show(content);
+            });
         });
 
         // Restore window context
@@ -385,34 +436,65 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
         {
             use std::fs::OpenOptions;
             use std::io::Write;
-            if let Ok(mut file) = OpenOptions::new().create(true).append(true).open("window_debug.log") {
-                let _ = writeln!(
-                    file,
-                    "WINDOW {} DRAWS: count={}",
-                    title, window_cmds.len()
-                );
+            if let Ok(mut file) = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open("window_debug.log")
+            {
+                let _ = writeln!(file, "WINDOW {} DRAWS: count={}", title, window_cmds.len());
                 for (i, cmd) in window_cmds.iter().enumerate() {
                     match cmd {
                         DrawCommand::Rect(r) => {
-                            let _ = writeln!(file, "  [{}] Rect: pos={:?}, size={:?}, color={:?}, clip_rect={:?}", i, r.instance.pos, r.instance.size, r.instance.color, r.instance.clip_rect);
+                            let _ = writeln!(
+                                file,
+                                "  [{}] Rect: pos={:?}, size={:?}, color={:?}, clip_rect={:?}",
+                                i,
+                                r.instance.pos,
+                                r.instance.size,
+                                r.instance.color,
+                                r.instance.clip_rect
+                            );
                         }
                         DrawCommand::Text(t) => {
-                            let _ = writeln!(file, "  [{}] Text: text='{}', pos={:?}, clip={:?}", i, t.text, t.pos, t.clip);
+                            let _ = writeln!(
+                                file,
+                                "  [{}] Text: text='{}', pos={:?}, clip={:?}",
+                                i, t.text, t.pos, t.clip
+                            );
                         }
                         DrawCommand::OverlayRect(o) => {
-                            let _ = writeln!(file, "  [{}] OverlayRect: pos={:?}, size={:?}, clip={:?}", i, [o.x, o.y], [o.width, o.height], o.clip);
+                            let _ = writeln!(
+                                file,
+                                "  [{}] OverlayRect: pos={:?}, size={:?}, clip={:?}",
+                                i,
+                                [o.x, o.y],
+                                [o.width, o.height],
+                                o.clip
+                            );
                         }
                         DrawCommand::Image(img) => {
-                            let _ = writeln!(file, "  [{}] Image: pos={:?}, size={:?}, clip_rect={:?}", i, img.instance.pos, img.instance.size, img.instance.clip_rect);
+                            let _ = writeln!(
+                                file,
+                                "  [{}] Image: pos={:?}, size={:?}, clip_rect={:?}",
+                                i, img.instance.pos, img.instance.size, img.instance.clip_rect
+                            );
                         }
                         DrawCommand::BackdropBlur(b) => {
-                            let _ = writeln!(file, "  [{}] BackdropBlur: pos=[{},{}], size=[{},{}], blur_radius={}", i, b.x, b.y, b.width, b.height, b.blur_radius);
+                            let _ = writeln!(
+                                file,
+                                "  [{}] BackdropBlur: pos=[{},{}], size=[{},{}], blur_radius={}",
+                                i, b.x, b.y, b.width, b.height, b.blur_radius
+                            );
                         }
                         DrawCommand::CustomPostProcess(cp) => {
                             let _ = writeln!(file, "  [{}] CustomPostProcess: pos=[{},{}], size=[{},{}], shader_id={}, blur_radius={}", i, cp.x, cp.y, cp.width, cp.height, cp.shader_id, cp.blur_radius);
                         }
                         DrawCommand::CustomRender(cr) => {
-                            let _ = writeln!(file, "  [{}] CustomRender: id={}, rect={:?}, clip={:?}", i, cr.renderer_id, cr.rect, cr.clip_rect);
+                            let _ = writeln!(
+                                file,
+                                "  [{}] CustomRender: id={}, rect={:?}, clip={:?}",
+                                i, cr.renderer_id, cr.rect, cr.clip_rect
+                            );
                         }
                     }
                 }

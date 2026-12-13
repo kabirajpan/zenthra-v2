@@ -2,7 +2,9 @@
 
 use crate::style_ext::BoxStyleExt;
 use crate::ui::{DrawCommand, RectDraw, TextDraw, Ui};
-use zenthra_core::{Background, BoxStyle, Color, EdgeInsets, Id, Rect, Response, Role, SemanticNode, Styleable};
+use zenthra_core::{
+    Background, BoxStyle, Color, EdgeInsets, Id, Rect, Response, Role, SemanticNode, Styleable,
+};
 use zenthra_render::RectInstance;
 
 pub enum LabelSide {
@@ -132,7 +134,12 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
 
     #[inline]
     pub fn padding(mut self, t: f32, r: f32, b: f32, l: f32) -> Self {
-        self.style.padding = EdgeInsets { top: t, right: r, bottom: b, left: l };
+        self.style.padding = EdgeInsets {
+            top: t,
+            right: r,
+            bottom: b,
+            left: l,
+        };
         self
     }
 
@@ -292,11 +299,12 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
     where
         F: FnMut() + 'a,
     {
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Click = event {
-                f();
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Click = event {
+                    f();
+                }
+            });
         self
     }
 
@@ -304,11 +312,12 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
     where
         F: FnMut(bool) + 'a,
     {
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Change(crate::ui::EventValue::Bool(val)) = event {
-                f(*val);
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Change(crate::ui::EventValue::Bool(val)) = event {
+                    f(*val);
+                }
+            });
         self
     }
 
@@ -316,11 +325,12 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
     where
         F: FnMut(bool) + 'a,
     {
-        self.ui.add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
-            if let crate::ui::WidgetEvent::Hover(hovered) = event {
-                f(*hovered);
-            }
-        });
+        self.ui
+            .add_listener(self.id, crate::ui::EventPhase::Bubble, move |_, event| {
+                if let crate::ui::WidgetEvent::Hover(hovered) = event {
+                    f(*hovered);
+                }
+            });
         self
     }
 
@@ -342,8 +352,11 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
         let mut label_h = 0.0;
         if let Some(label_text) = &self.label {
             if let Some(fs) = self.ui.font_system.as_ref() {
-                let mut adapter = zenthra_text::prelude::CosmicFontProvider::new_with_system(fs.clone());
-                let options = self.text_style.to_options(0.0, 0.0, self.ui.scale_factor, self.ui.font_scale);
+                let mut adapter =
+                    zenthra_text::prelude::CosmicFontProvider::new_with_system(fs.clone());
+                let options =
+                    self.text_style
+                        .to_options(0.0, 0.0, self.ui.scale_factor, self.ui.font_scale);
                 let buffer = adapter.shape(label_text, &options);
                 let (cw, ch) = buffer.content_size();
                 label_w = cw;
@@ -351,22 +364,30 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
             }
         }
 
-        let total_w = if label_w > 0.0 { width + self.label_gap + label_w } else { width };
+        let total_w = if label_w > 0.0 {
+            width + self.label_gap + label_w
+        } else {
+            width
+        };
         let total_h = height.max(label_h);
 
         // 2. Hit-testing
-        let (actual_ox, actual_oy, actual_w, actual_h) = if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
-            (
-                rect.origin.x + self.ui.offset_x,
-                rect.origin.y + self.ui.offset_y,
-                rect.size.width.max(total_w),
-                rect.size.height.max(total_h),
-            )
-        } else {
-            (x + self.ui.offset_x, y + self.ui.offset_y, total_w, total_h)
-        };
+        let (actual_ox, actual_oy, actual_w, actual_h) =
+            if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
+                (
+                    rect.origin.x + self.ui.offset_x,
+                    rect.origin.y + self.ui.offset_y,
+                    rect.size.width.max(total_w),
+                    rect.size.height.max(total_h),
+                )
+            } else {
+                (x + self.ui.offset_x, y + self.ui.offset_y, total_w, total_h)
+            };
 
-        let is_hovered = self.ui.is_hovered_min(self.id, actual_ox, actual_oy, actual_w, actual_h, 44.0) && !self.disabled;
+        let is_hovered = self
+            .ui
+            .is_hovered_min(self.id, actual_ox, actual_oy, actual_w, actual_h, 44.0)
+            && !self.disabled;
         let is_pressed = is_hovered && self.ui.mouse_down;
         let mut clicked = false;
 
@@ -374,24 +395,49 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
             self.ui.cursor_icon = crate::text::CursorIcon::Pointer;
         }
 
-        self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Hover(is_hovered));
+        self.ui
+            .dispatch_event(self.id, crate::ui::WidgetEvent::Hover(is_hovered));
 
         if self.ui.clicked && is_hovered {
             *self.state = !*self.state;
             self.ui.needs_redraw = true;
             clicked = true;
-            self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Click);
-            self.ui.dispatch_event(self.id, crate::ui::WidgetEvent::Change(crate::ui::EventValue::Bool(*self.state)));
+            self.ui
+                .dispatch_event(self.id, crate::ui::WidgetEvent::Click);
+            self.ui.dispatch_event(
+                self.id,
+                crate::ui::WidgetEvent::Change(crate::ui::EventValue::Bool(*self.state)),
+            );
         }
 
         // 3. Animation (Generic & Selection)
         let sel_target = if *self.state { 1.0 } else { 0.0 };
-        let current_sel = *self.ui.interaction_state.entry(self.id).or_insert(sel_target);
+        let current_sel = *self
+            .ui
+            .interaction_state
+            .entry(self.id)
+            .or_insert(sel_target);
 
         let hover_id = Id::from_u64(self.id.raw().wrapping_add(3000000));
-        let eff_hover_scale = self.hover_state.as_ref().map(|h| h.scale).filter(|&s| (s - 1.0).abs() > 0.001).unwrap_or(self.hover_scale);
-        let eff_pressed_scale = self.active_state.as_ref().map(|a| a.scale).filter(|&s| (s - 1.0).abs() > 0.001).unwrap_or(self.pressed_scale);
-        let hover_target = if is_pressed { eff_pressed_scale } else if is_hovered { eff_hover_scale } else { 1.0 };
+        let eff_hover_scale = self
+            .hover_state
+            .as_ref()
+            .map(|h| h.scale)
+            .filter(|&s| (s - 1.0).abs() > 0.001)
+            .unwrap_or(self.hover_scale);
+        let eff_pressed_scale = self
+            .active_state
+            .as_ref()
+            .map(|a| a.scale)
+            .filter(|&s| (s - 1.0).abs() > 0.001)
+            .unwrap_or(self.pressed_scale);
+        let hover_target = if is_pressed {
+            eff_pressed_scale
+        } else if is_hovered {
+            eff_hover_scale
+        } else {
+            1.0
+        };
         let current_scale = *self.ui.interaction_state.entry(hover_id).or_insert(1.0);
 
         let mut final_pos = current_sel;
@@ -431,7 +477,11 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
             r
         };
 
-        let toggle_x = if let LabelSide::Left = self.label_side { x + label_w + self.label_gap } else { x };
+        let toggle_x = if let LabelSide::Left = self.label_side {
+            x + label_w + self.label_gap
+        } else {
+            x
+        };
         let toggle_y_orig = y + (total_h - height) / 2.0;
 
         // Midpoint of the original toggle track
@@ -443,7 +493,11 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
         let ty = mid_y - base_h / 2.0;
 
         // 5. Draw Track
-        let mut track_color = if final_pos > 0.5 { self.on_color } else { self.off_color };
+        let mut track_color = if final_pos > 0.5 {
+            self.on_color
+        } else {
+            self.off_color
+        };
         track_color.a *= self.style.opacity;
         if self.disabled {
             track_color.a *= 0.5;
@@ -474,13 +528,19 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
         let padding = self.style.padding.top.max(self.style.padding.left);
         if let Some(on_text) = &self.inner_on {
             if let Some(off_text) = &self.inner_off {
-                let (text, is_on) = if final_pos > 0.5 { (on_text, true) } else { (off_text, false) };
+                let (text, is_on) = if final_pos > 0.5 {
+                    (on_text, true)
+                } else {
+                    (off_text, false)
+                };
 
                 let mut text_w = 0.0;
                 let mut text_h = 0.0;
                 if let Some(fs) = self.ui.font_system.as_ref() {
-                    let mut adapter = zenthra_text::prelude::CosmicFontProvider::new_with_system(fs.clone());
-                    let options = zenthra_text::prelude::TextOptions::new().size(self.inner_font_size * final_scale);
+                    let mut adapter =
+                        zenthra_text::prelude::CosmicFontProvider::new_with_system(fs.clone());
+                    let options = zenthra_text::prelude::TextOptions::new()
+                        .size(self.inner_font_size * final_scale);
                     let buffer = adapter.shape(text, &options);
                     let (cw, ch) = buffer.content_size();
                     text_w = cw;
@@ -488,7 +548,10 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
                 }
 
                 let thumb_h_adj = base_h - (padding * 2.0 * final_scale);
-                let thumb_w_adj = self.thumb_width.map(|w| w * final_scale).unwrap_or(thumb_h_adj);
+                let thumb_w_adj = self
+                    .thumb_width
+                    .map(|w| w * final_scale)
+                    .unwrap_or(thumb_h_adj);
                 let track_w_internal = base_w - thumb_w_adj - (padding * 2.0 * final_scale);
 
                 let inner_tx = if is_on {
@@ -499,7 +562,11 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
                 let inner_ty = ty + (base_h - text_h) / 2.0;
 
                 let mut t_color = self.inner_text_color;
-                let opacity = if is_on { (final_pos - 0.5) * 2.0 } else { (0.5 - final_pos) * 2.0 };
+                let opacity = if is_on {
+                    (final_pos - 0.5) * 2.0
+                } else {
+                    (0.5 - final_pos) * 2.0
+                };
                 t_color.a *= opacity.clamp(0.0, 1.0) * self.style.opacity;
 
                 if t_color.a > 0.05 {
@@ -517,25 +584,35 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
 
         // 7. Draw Thumb
         let thumb_h_adj = base_h - (padding * 2.0 * final_scale);
-        let thumb_w_adj = self.thumb_width.map(|w| w * final_scale).unwrap_or(thumb_h_adj);
+        let thumb_w_adj = self
+            .thumb_width
+            .map(|w| w * final_scale)
+            .unwrap_or(thumb_h_adj);
         let move_range = base_w - thumb_w_adj - (padding * 2.0 * final_scale);
         let thumb_x = tx + (padding * final_scale) + (final_pos * move_range);
         let thumb_y = ty + (padding * final_scale);
 
-        let t_radius = self.thumb_radius.map(|mut r| {
-            for i in 0..4 {
-                r[i] *= final_scale;
-            }
-            r
-        }).unwrap_or_else(|| {
-            let r = thumb_h_adj / 2.0;
-            if self.is_pill {
-                [r; 4]
-            } else {
-                let tr = self.style.radius[0] * final_scale;
-                if tr < r { [tr; 4] } else { [r; 4] }
-            }
-        });
+        let t_radius = self
+            .thumb_radius
+            .map(|mut r| {
+                for i in 0..4 {
+                    r[i] *= final_scale;
+                }
+                r
+            })
+            .unwrap_or_else(|| {
+                let r = thumb_h_adj / 2.0;
+                if self.is_pill {
+                    [r; 4]
+                } else {
+                    let tr = self.style.radius[0] * final_scale;
+                    if tr < r {
+                        [tr; 4]
+                    } else {
+                        [r; 4]
+                    }
+                }
+            });
 
         let mut t_color = self.thumb_color;
         t_color.a *= self.style.opacity;
@@ -555,7 +632,11 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
 
         // 8. Draw External Label (Color Transition)
         if let Some(label_text) = &self.label {
-            let lx = if let LabelSide::Left = self.label_side { x } else { toggle_x + width + self.label_gap };
+            let lx = if let LabelSide::Left = self.label_side {
+                x
+            } else {
+                toggle_x + width + self.label_gap
+            };
             let ly = y + (total_h - label_h) / 2.0;
 
             let mut l_color = self.text_style.color;
@@ -566,7 +647,9 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
             }
             l_color.a *= self.style.opacity;
 
-            let mut text_opts = self.text_style.to_options(lx, ly, self.ui.scale_factor, self.ui.font_scale);
+            let mut text_opts =
+                self.text_style
+                    .to_options(lx, ly, self.ui.scale_factor, self.ui.font_scale);
             text_opts.color = l_color;
 
             self.ui.draws.push(DrawCommand::Text(TextDraw {
@@ -584,7 +667,8 @@ impl<'u, 'a, 'b> ToggleBuilder<'u, 'a, 'b> {
                 .with_value(if *self.state { 1.0 } else { 0.0 }),
         );
 
-        self.ui.record_layout(self.id, Rect::new(x, y, total_w, total_h));
+        self.ui
+            .record_layout(self.id, Rect::new(x, y, total_w, total_h));
         self.ui.advance(total_w, total_h, start_draw);
 
         Response {
@@ -620,13 +704,28 @@ mod tests {
         // 1. Unchecked Toggle with shadow and custom dimensions
         {
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
@@ -657,17 +756,33 @@ mod tests {
         {
             let mut active = true;
             let mut ui = Ui::new(
-                800, 600, 1.0, None, Vec::new(), None,
-                (0.0, 0.0), false,
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                None, None, false, false, 0.0,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                800,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
-            let t = ui.toggle(&mut active, "Dark Mode")
+            let t = ui
+                .toggle(&mut active, "Dark Mode")
                 .track_size(60.0, 30.0)
                 .border((Color::GREEN, 2.0, zenthra_core::BorderAlignment::Inside))
                 .size(16.0)
@@ -676,11 +791,20 @@ mod tests {
 
             assert_eq!(t.style.width, Some(60.0));
             assert_eq!(t.style.height, Some(30.0));
-            assert_eq!(t.style.border, zenthra_core::Border::Solid(Color::GREEN, 2.0));
-            assert_eq!(t.style.border_alignment, zenthra_core::BorderAlignment::Inside);
+            assert_eq!(
+                t.style.border,
+                zenthra_core::Border::Solid(Color::GREEN, 2.0)
+            );
+            assert_eq!(
+                t.style.border_alignment,
+                zenthra_core::BorderAlignment::Inside
+            );
             assert_eq!(t.text_style.font_size, 16.0);
             assert_eq!(t.text_style.color, Color::YELLOW);
-            assert_eq!(t.text_style.font_weight, zenthra_text::prelude::FontWeight::SemiBold);
+            assert_eq!(
+                t.text_style.font_weight,
+                zenthra_text::prelude::FontWeight::SemiBold
+            );
         }
     }
 }

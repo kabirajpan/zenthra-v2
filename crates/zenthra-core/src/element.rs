@@ -1,7 +1,7 @@
 // crates/zenthra-core/src/element.rs
 
-use crate::Id;
 use crate::rect::Rect;
+use crate::Id;
 
 /// Represents the semantic role of a widget for accessibility and automation.
 /// This matches standard Web/ARIA roles but is tailored for Zenthra's native widgets.

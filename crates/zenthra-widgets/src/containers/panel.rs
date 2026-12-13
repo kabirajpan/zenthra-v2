@@ -51,7 +51,9 @@ impl<'u, 'a, 'b> PanelBuilder<'u, 'a, 'b> {
         let mut style = BoxStyle::new();
         style.padding = EdgeInsets::all(14.0);
         style.radius = [8.0; 4];
-        style.bg = Some(zenthra_core::Background::Solid(Color::rgb(0.09, 0.11, 0.15)));
+        style.bg = Some(zenthra_core::Background::Solid(Color::rgb(
+            0.09, 0.11, 0.15,
+        )));
         style.border = zenthra_core::Border::Solid(Color::rgb(0.18, 0.22, 0.30), 1.0);
 
         Self {
@@ -102,7 +104,12 @@ impl<'u, 'a, 'b> PanelBuilder<'u, 'a, 'b> {
 
     #[inline]
     pub fn header_padding(mut self, t: f32, r: f32, b: f32, l: f32) -> Self {
-        self.header_padding = EdgeInsets { top: t, right: r, bottom: b, left: l };
+        self.header_padding = EdgeInsets {
+            top: t,
+            right: r,
+            bottom: b,
+            left: l,
+        };
         self
     }
 
@@ -155,14 +162,17 @@ impl<'u, 'a, 'b> PanelBuilder<'u, 'a, 'b> {
         };
 
         let outer_id = self.id;
-        let outer_resp = self.ui.container()
+        let outer_resp = self
+            .ui
+            .container()
             .id(outer_id)
             .column()
             .style(outer_style)
             .show(|ui: &mut Ui| {
                 if has_header {
                     let header_id = panel_header_key(outer_id);
-                    let mut header_container = ui.container()
+                    let mut header_container = ui
+                        .container()
                         .id(header_id)
                         .fill_x()
                         .row()
@@ -182,32 +192,31 @@ impl<'u, 'a, 'b> PanelBuilder<'u, 'a, 'b> {
                     // If expanded: round top corners only. If collapsed: round all corners to match outer container.
                     let bottom_r = if is_collapsed { radius[2] } else { 0.0 };
                     let bottom_l = if is_collapsed { radius[3] } else { 0.0 };
-                    header_container = header_container.radius(radius[0], radius[1], bottom_r, bottom_l);
+                    header_container =
+                        header_container.radius(radius[0], radius[1], bottom_r, bottom_l);
 
                     if is_collapsible {
-                        header_container = header_container.cursor(crate::text::CursorIcon::Pointer);
+                        header_container =
+                            header_container.cursor(crate::text::CursorIcon::Pointer);
                     }
 
                     let header_resp = header_container.show(|ui: &mut Ui| {
                         // Left: Title and subtitle
-                        ui.container()
-                            .column()
-                            .gap(2.0)
-                            .show(|ui: &mut Ui| {
-                                if let Some(ref t) = self.title {
-                                    ui.text(t)
-                                        .size(14.0)
-                                        .font_weight(zenthra_text::prelude::FontWeight::Bold)
-                                        .color(Color::WHITE)
-                                        .show();
-                                }
-                                if let Some(ref s) = self.subtitle {
-                                    ui.text(s)
-                                        .size(11.0)
-                                        .color(Color::rgb(0.60, 0.65, 0.75))
-                                        .show();
-                                }
-                            });
+                        ui.container().column().gap(2.0).show(|ui: &mut Ui| {
+                            if let Some(ref t) = self.title {
+                                ui.text(t)
+                                    .size(14.0)
+                                    .font_weight(zenthra_text::prelude::FontWeight::Bold)
+                                    .color(Color::WHITE)
+                                    .show();
+                            }
+                            if let Some(ref s) = self.subtitle {
+                                ui.text(s)
+                                    .size(11.0)
+                                    .color(Color::rgb(0.60, 0.65, 0.75))
+                                    .show();
+                            }
+                        });
 
                         // Right: Collapse/Expand Chevron
                         if is_collapsible {
@@ -216,7 +225,10 @@ impl<'u, 'a, 'b> PanelBuilder<'u, 'a, 'b> {
                             } else {
                                 crate::icons::NF_FA_CHEVRON_DOWN
                             };
-                            ui.text(chevron).size(12.0).color(Color::rgb(0.65, 0.70, 0.80)).show();
+                            ui.text(chevron)
+                                .size(12.0)
+                                .color(Color::rgb(0.65, 0.70, 0.80))
+                                .show();
                         }
                     });
 
@@ -288,13 +300,28 @@ mod tests {
         image_sizes: &'a HashMap<zenthra_core::ImageSource, (u32, u32)>,
     ) -> Ui<'a> {
         let mut ui = Ui::new(
-            800, 600, 1.0, None, Vec::new(), None,
-            (0.0, 0.0), false,
-            scroll_state, cursor_state, interaction_state,
-            None, None, false, false, 0.0,
-            layout_cache, next_layout_cache,
-            screen_layout_cache, next_screen_layout_cache,
-            widget_window_map, next_widget_window_map,
+            800,
+            600,
+            1.0,
+            None,
+            Vec::new(),
+            None,
+            (0.0, 0.0),
+            false,
+            scroll_state,
+            cursor_state,
+            interaction_state,
+            None,
+            None,
+            false,
+            false,
+            0.0,
+            layout_cache,
+            next_layout_cache,
+            screen_layout_cache,
+            next_screen_layout_cache,
+            widget_window_map,
+            next_widget_window_map,
             image_sizes,
         );
         ui.available_width = 800.0;
@@ -315,14 +342,20 @@ mod tests {
         let image_sizes = HashMap::new();
 
         let mut ui = create_test_ui(
-            &mut scroll_state, &mut cursor_state, &mut interaction_state,
-            &layout_cache, &mut next_layout_cache,
-            &screen_layout_cache, &mut next_screen_layout_cache,
-            &widget_window_map, &mut next_widget_window_map,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &widget_window_map,
+            &mut next_widget_window_map,
             &image_sizes,
         );
 
-        let panel = ui.panel()
+        let panel = ui
+            .panel()
             .width(300.0)
             .height(200.0)
             .fill_x()
@@ -342,7 +375,10 @@ mod tests {
         assert_eq!(panel.style.padding.left, 16.0);
         assert_eq!(panel.style.margin.top, 5.0);
         assert_eq!(panel.style.radius, [4.0, 6.0, 8.0, 10.0]);
-        assert_eq!(panel.style.border, Border::Solid(Color::rgb(0.4, 0.5, 0.6), 2.0));
+        assert_eq!(
+            panel.style.border,
+            Border::Solid(Color::rgb(0.4, 0.5, 0.6), 2.0)
+        );
     }
 
     #[test]
@@ -359,10 +395,15 @@ mod tests {
         let image_sizes = HashMap::new();
 
         let mut ui = create_test_ui(
-            &mut scroll_state, &mut cursor_state, &mut interaction_state,
-            &layout_cache, &mut next_layout_cache,
-            &screen_layout_cache, &mut next_screen_layout_cache,
-            &widget_window_map, &mut next_widget_window_map,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &widget_window_map,
+            &mut next_widget_window_map,
             &image_sizes,
         );
 

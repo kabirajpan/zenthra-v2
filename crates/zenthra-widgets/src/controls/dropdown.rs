@@ -2,7 +2,9 @@
 
 use crate::style_ext::BoxStyleExt;
 use crate::ui::{DrawCommand, RectDraw, TextDraw, Ui};
-use zenthra_core::{Background, Border, BoxStyle, Color, EdgeInsets, Id, Rect, Response, Styleable};
+use zenthra_core::{
+    Background, Border, BoxStyle, Color, EdgeInsets, Id, Rect, Response, Styleable,
+};
 use zenthra_render::RectInstance;
 
 #[inline]
@@ -157,7 +159,12 @@ impl<'u, 'a, 'b, T: PartialEq + Clone + ToString> DropdownBuilder<'u, 'a, 'b, T>
 
     // --- Padding (impl_padding parity) ---
     pub fn padding(mut self, t: f32, r: f32, b: f32, l: f32) -> Self {
-        self.style.padding = EdgeInsets { top: t, right: r, bottom: b, left: l };
+        self.style.padding = EdgeInsets {
+            top: t,
+            right: r,
+            bottom: b,
+            left: l,
+        };
         self
     }
 
@@ -200,7 +207,12 @@ impl<'u, 'a, 'b, T: PartialEq + Clone + ToString> DropdownBuilder<'u, 'a, 'b, T>
 
     // --- Margin (impl_margin parity) ---
     pub fn margin(mut self, t: f32, r: f32, b: f32, l: f32) -> Self {
-        self.style.margin = EdgeInsets { top: t, right: r, bottom: b, left: l };
+        self.style.margin = EdgeInsets {
+            top: t,
+            right: r,
+            bottom: b,
+            left: l,
+        };
         self
     }
 
@@ -418,34 +430,44 @@ impl<'u, 'a, 'b, T: PartialEq + Clone + ToString> DropdownBuilder<'u, 'a, 'b, T>
         };
 
         let open_id = dropdown_open_key(self.id);
-        let mut is_open = self.ui.interaction_state.get(&open_id).map(|&v| v > 0.5).unwrap_or(false);
+        let mut is_open = self
+            .ui
+            .interaction_state
+            .get(&open_id)
+            .map(|&v| v > 0.5)
+            .unwrap_or(false);
 
         // 1. Hit-testing Header
-        let (actual_ox, actual_oy, actual_w, actual_h) = if let Some(screen_rect) = self.ui.screen_layout_cache.get(&self.id) {
-            (
-                screen_rect.origin.x,
-                screen_rect.origin.y,
-                screen_rect.size.width.max(width),
-                screen_rect.size.height.max(height),
-            )
-        } else if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
-            (
-                rect.origin.x + self.ui.offset_x,
-                rect.origin.y + self.ui.offset_y,
-                rect.size.width.max(width),
-                rect.size.height.max(height),
-            )
-        } else {
-            (x + self.ui.offset_x, y + self.ui.offset_y, width, height)
-        };
+        let (actual_ox, actual_oy, actual_w, actual_h) =
+            if let Some(screen_rect) = self.ui.screen_layout_cache.get(&self.id) {
+                (
+                    screen_rect.origin.x,
+                    screen_rect.origin.y,
+                    screen_rect.size.width.max(width),
+                    screen_rect.size.height.max(height),
+                )
+            } else if let Some((rect, _)) = self.ui.get_recorded_layout(self.id) {
+                (
+                    rect.origin.x + self.ui.offset_x,
+                    rect.origin.y + self.ui.offset_y,
+                    rect.size.width.max(width),
+                    rect.size.height.max(height),
+                )
+            } else {
+                (x + self.ui.offset_x, y + self.ui.offset_y, width, height)
+            };
 
-        let is_hovered = self.ui.is_hovered(self.id, actual_ox, actual_oy, actual_w, actual_h);
+        let is_hovered = self
+            .ui
+            .is_hovered(self.id, actual_ox, actual_oy, actual_w, actual_h);
         let is_active = is_hovered && self.ui.mouse_down;
         let mut changed = false;
 
         let just_opened = if self.ui.clicked && is_hovered {
             is_open = !is_open;
-            self.ui.interaction_state.insert(open_id, if is_open { 1.0 } else { 0.0 });
+            self.ui
+                .interaction_state
+                .insert(open_id, if is_open { 1.0 } else { 0.0 });
             self.ui.needs_redraw = true;
             self.ui.consume_click();
             true
@@ -456,8 +478,16 @@ impl<'u, 'a, 'b, T: PartialEq + Clone + ToString> DropdownBuilder<'u, 'a, 'b, T>
         let start_draw = self.ui.draws.len();
 
         // 2. Draw Header via BoxStyleExt with state blending
-        let active_overrides = if is_active { self.active_state.as_ref() } else { None };
-        let hover_overrides = if is_hovered { self.hover_state.as_ref() } else { None };
+        let active_overrides = if is_active {
+            self.active_state.as_ref()
+        } else {
+            None
+        };
+        let hover_overrides = if is_hovered {
+            self.hover_state.as_ref()
+        } else {
+            None
+        };
 
         let effective_bg = active_overrides
             .and_then(|o| o.style.bg.as_ref())
@@ -497,7 +527,10 @@ impl<'u, 'a, 'b, T: PartialEq + Clone + ToString> DropdownBuilder<'u, 'a, 'b, T>
         let text_clip_w = (width - padding_left - 18.0).max(0.0);
         self.ui.draws.push(DrawCommand::Text(TextDraw {
             text: selected_text,
-            pos: [x + padding_left, y + (height - self.text_style.font_size) / 2.0],
+            pos: [
+                x + padding_left,
+                y + (height - self.text_style.font_size) / 2.0,
+            ],
             options: zenthra_text::prelude::TextOptions::new()
                 .size(self.text_style.font_size)
                 .color(self.text_style.color),
@@ -513,7 +546,9 @@ impl<'u, 'a, 'b, T: PartialEq + Clone + ToString> DropdownBuilder<'u, 'a, 'b, T>
         self.ui.draws.push(DrawCommand::Text(TextDraw {
             text: chevron.to_string(),
             pos: [x + width - 20.0, y + (height - 12.0) / 2.0],
-            options: zenthra_text::prelude::TextOptions::new().size(12.0).color(self.text_style.color),
+            options: zenthra_text::prelude::TextOptions::new()
+                .size(12.0)
+                .color(self.text_style.color),
             clip: [x, y, width, height],
         }));
 
@@ -541,7 +576,7 @@ impl<'u, 'a, 'b, T: PartialEq + Clone + ToString> DropdownBuilder<'u, 'a, 'b, T>
                     size: [self.ui.width, self.ui.height],
                     color: [0.0, 0.0, 0.0, 0.0], // Invisible
                     ..Default::default()
-                }
+                },
             }));
 
             // If clicked outside the menu but on the catcher
@@ -574,11 +609,13 @@ impl<'u, 'a, 'b, T: PartialEq + Clone + ToString> DropdownBuilder<'u, 'a, 'b, T>
                     shadow_offset: self.menu_style.shadow_offset,
                     shadow_blur: self.menu_style.shadow_blur,
                     ..Default::default()
-                }
+                },
             }));
 
             // Items
-            let hover_color = self.hover_state.as_ref()
+            let hover_color = self
+                .hover_state
+                .as_ref()
                 .and_then(|s| match s.style.bg {
                     Some(zenthra_core::Background::Solid(c)) => Some(c),
                     _ => None,
@@ -594,7 +631,9 @@ impl<'u, 'a, 'b, T: PartialEq + Clone + ToString> DropdownBuilder<'u, 'a, 'b, T>
 
             for (i, opt) in self.options.iter().enumerate() {
                 let item_oy = menu_oy + (i as f32 * item_h);
-                if item_oy + item_h > menu_oy + menu_h { break; }
+                if item_oy + item_h > menu_oy + menu_h {
+                    break;
+                }
 
                 let item_hovered = self.ui.mouse_in_rect(menu_ox, item_oy, width, item_h);
 
@@ -615,14 +654,17 @@ impl<'u, 'a, 'b, T: PartialEq + Clone + ToString> DropdownBuilder<'u, 'a, 'b, T>
                             color: hover_color.to_array(),
                             radius: item_radius,
                             ..Default::default()
-                        }
+                        },
                     }));
                 }
 
                 // Item text
                 self.ui.overlays.push(DrawCommand::Text(TextDraw {
                     text: opt.to_string(),
-                    pos: [menu_ox + padding_left, item_oy + (item_h - (self.text_style.font_size - 1.0)) / 2.0],
+                    pos: [
+                        menu_ox + padding_left,
+                        item_oy + (item_h - (self.text_style.font_size - 1.0)) / 2.0,
+                    ],
                     options: zenthra_text::prelude::TextOptions::new()
                         .size((self.text_style.font_size - 1.0).max(11.0))
                         .color(self.text_style.color),
@@ -631,7 +673,8 @@ impl<'u, 'a, 'b, T: PartialEq + Clone + ToString> DropdownBuilder<'u, 'a, 'b, T>
             }
         }
 
-        self.ui.record_layout(self.id, Rect::new(x, y, width, height));
+        self.ui
+            .record_layout(self.id, Rect::new(x, y, width, height));
         self.ui.advance(width, height, start_draw);
 
         Response {
@@ -662,13 +705,28 @@ mod tests {
         image_sizes: &'a HashMap<zenthra_core::ImageSource, (u32, u32)>,
     ) -> Ui<'a> {
         Ui::new(
-            800, 600, 1.0, None, Vec::new(), None,
-            (0.0, 0.0), false,
-            scroll_state, cursor_state, interaction_state,
-            None, None, false, false, 0.0,
-            layout_cache, next_layout_cache,
-            screen_layout_cache, next_screen_layout_cache,
-            widget_window_map, next_widget_window_map,
+            800,
+            600,
+            1.0,
+            None,
+            Vec::new(),
+            None,
+            (0.0, 0.0),
+            false,
+            scroll_state,
+            cursor_state,
+            interaction_state,
+            None,
+            None,
+            false,
+            false,
+            0.0,
+            layout_cache,
+            next_layout_cache,
+            screen_layout_cache,
+            next_screen_layout_cache,
+            widget_window_map,
+            next_widget_window_map,
             image_sizes,
         )
     }
@@ -687,15 +745,24 @@ mod tests {
         let image_sizes = HashMap::new();
 
         let mut ui = create_test_ui(
-            &mut scroll_state, &mut cursor_state, &mut interaction_state,
-            &layout_cache, &mut next_layout_cache,
-            &screen_layout_cache, &mut next_screen_layout_cache,
-            &widget_window_map, &mut next_widget_window_map,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &widget_window_map,
+            &mut next_widget_window_map,
             &image_sizes,
         );
 
         let mut selected = "Option 1".to_string();
-        let options = vec!["Option 1".to_string(), "Option 2".to_string(), "Option 3".to_string()];
+        let options = vec![
+            "Option 1".to_string(),
+            "Option 2".to_string(),
+            "Option 3".to_string(),
+        ];
 
         let builder = DropdownBuilder::new(&mut ui, &mut selected, options);
         assert_eq!(builder.style.width, Some(180.0));
@@ -720,10 +787,15 @@ mod tests {
         let image_sizes = HashMap::new();
 
         let mut ui = create_test_ui(
-            &mut scroll_state, &mut cursor_state, &mut interaction_state,
-            &layout_cache, &mut next_layout_cache,
-            &screen_layout_cache, &mut next_screen_layout_cache,
-            &widget_window_map, &mut next_widget_window_map,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &widget_window_map,
+            &mut next_widget_window_map,
             &image_sizes,
         );
 
@@ -751,7 +823,10 @@ mod tests {
         assert_eq!(builder.style.padding.left, 14.0);
         assert_eq!(builder.text_style.color, Color::WHITE);
         assert_eq!(builder.style.shadow_color, Some(Color::BLACK));
-        assert_eq!(builder.menu_style.bg, Some(Background::Solid(Color::rgb(0.08, 0.08, 0.10))));
+        assert_eq!(
+            builder.menu_style.bg,
+            Some(Background::Solid(Color::rgb(0.08, 0.08, 0.10)))
+        );
         assert_eq!(builder.menu_max_height, 300.0);
         assert_eq!(builder.menu_style.border_width(), 1.5);
         assert_eq!(builder.menu_style.radius, [6.0; 4]);
@@ -771,10 +846,15 @@ mod tests {
         let image_sizes = HashMap::new();
 
         let mut ui = create_test_ui(
-            &mut scroll_state, &mut cursor_state, &mut interaction_state,
-            &layout_cache, &mut next_layout_cache,
-            &screen_layout_cache, &mut next_screen_layout_cache,
-            &widget_window_map, &mut next_widget_window_map,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &widget_window_map,
+            &mut next_widget_window_map,
             &image_sizes,
         );
 
@@ -806,17 +886,23 @@ mod tests {
         let image_sizes = HashMap::new();
 
         let mut ui = create_test_ui(
-            &mut scroll_state, &mut cursor_state, &mut interaction_state,
-            &layout_cache, &mut next_layout_cache,
-            &screen_layout_cache, &mut next_screen_layout_cache,
-            &widget_window_map, &mut next_widget_window_map,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &widget_window_map,
+            &mut next_widget_window_map,
             &image_sizes,
         );
 
         let mut selected = "Alpha".to_string();
         let options = vec!["Alpha".to_string(), "Beta".to_string()];
 
-        let resp = ui.dropdown(&mut selected, options)
+        let resp = ui
+            .dropdown(&mut selected, options)
             .width(200.0)
             .height(36.0)
             .radius_all(6.0)
@@ -850,20 +936,22 @@ mod tests {
         let image_sizes = HashMap::new();
 
         let mut ui = create_test_ui(
-            &mut scroll_state, &mut cursor_state, &mut interaction_state,
-            &layout_cache, &mut next_layout_cache,
-            &screen_layout_cache, &mut next_screen_layout_cache,
-            &widget_window_map, &mut next_widget_window_map,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &widget_window_map,
+            &mut next_widget_window_map,
             &image_sizes,
         );
 
         let mut selected = "Filled".to_string();
         let options = vec!["Filled".to_string()];
 
-        ui.dropdown(&mut selected, options)
-            .fill_x()
-            .fill_y()
-            .show();
+        ui.dropdown(&mut selected, options).fill_x().fill_y().show();
 
         if let DrawCommand::Rect(rect) = &ui.draws[0] {
             assert_eq!(rect.instance.size, [800.0, 600.0]);
@@ -891,10 +979,15 @@ mod tests {
         // Frame 1: Initial layout (mouse at 0, 0, no click)
         {
             let mut ui = create_test_ui(
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             ui.dropdown(&mut selected, options.clone())
@@ -913,15 +1006,26 @@ mod tests {
             "test_dd".hash(&mut hasher);
             dropdown_open_key(Id::from_u64(hasher.finish())).raw()
         };
-        assert_eq!(interaction_state.get(&Id::from_u64(open_id)).copied().unwrap_or(0.0), 0.0);
+        assert_eq!(
+            interaction_state
+                .get(&Id::from_u64(open_id))
+                .copied()
+                .unwrap_or(0.0),
+            0.0
+        );
 
         // Frame 2: Mouse click on header at (50.0, 20.0)
         {
             let mut ui = create_test_ui(
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             ui.mouse_x = 50.0;
@@ -938,16 +1042,30 @@ mod tests {
         screen_layout_cache = std::mem::take(&mut next_screen_layout_cache);
         widget_window_map = std::mem::take(&mut next_widget_window_map);
 
-        println!("After Frame 2 click: open_state = {:?}", interaction_state.get(&Id::from_u64(open_id)));
-        assert_eq!(interaction_state.get(&Id::from_u64(open_id)).copied().unwrap_or(0.0), 1.0);
+        println!(
+            "After Frame 2 click: open_state = {:?}",
+            interaction_state.get(&Id::from_u64(open_id))
+        );
+        assert_eq!(
+            interaction_state
+                .get(&Id::from_u64(open_id))
+                .copied()
+                .unwrap_or(0.0),
+            1.0
+        );
 
         // Frame 3: Mouse still at (50.0, 20.0), but clicked = false (user released mouse or next frame)
         {
             let mut ui = create_test_ui(
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             ui.mouse_x = 50.0;
@@ -960,8 +1078,17 @@ mod tests {
                 .height(40.0)
                 .show();
         }
-        println!("After Frame 3 idle: open_state = {:?}", interaction_state.get(&Id::from_u64(open_id)));
-        assert_eq!(interaction_state.get(&Id::from_u64(open_id)).copied().unwrap_or(0.0), 1.0);
+        println!(
+            "After Frame 3 idle: open_state = {:?}",
+            interaction_state.get(&Id::from_u64(open_id))
+        );
+        assert_eq!(
+            interaction_state
+                .get(&Id::from_u64(open_id))
+                .copied()
+                .unwrap_or(0.0),
+            1.0
+        );
     }
 
     #[test]
@@ -985,10 +1112,15 @@ mod tests {
         // Frame 1: Layout both dropdowns
         {
             let mut ui = create_test_ui(
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             ui.dropdown(&mut sel_a, opts_a.clone())
@@ -1022,10 +1154,15 @@ mod tests {
         // Frame 2: Click on Dropdown B (which is at cursor_y = 40.0, so y = 50.0 is on dd_b!)
         {
             let mut ui = create_test_ui(
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             ui.mouse_x = 50.0;
@@ -1047,11 +1184,18 @@ mod tests {
         let _ = std::mem::take(&mut next_screen_layout_cache);
         let _ = std::mem::take(&mut next_widget_window_map);
 
-        println!("After click on B: open_a = {:?}, open_b = {:?}",
+        println!(
+            "After click on B: open_a = {:?}, open_b = {:?}",
             interaction_state.get(&Id::from_u64(open_id_a)),
             interaction_state.get(&Id::from_u64(open_id_b))
         );
-        assert_eq!(interaction_state.get(&Id::from_u64(open_id_b)).copied().unwrap_or(0.0), 1.0);
+        assert_eq!(
+            interaction_state
+                .get(&Id::from_u64(open_id_b))
+                .copied()
+                .unwrap_or(0.0),
+            1.0
+        );
     }
 
     #[test]
@@ -1075,29 +1219,50 @@ mod tests {
         // Frame 1: Render Section 1 nested hierarchy
         {
             let mut ui = create_test_ui(
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
 
-            ui.container().fill_x().column().gap(18.0).show(|ui: &mut Ui| {
-                ui.row().fill_x().gap(24.0).show(|ui: &mut Ui| {
-                    ui.column().gap(6.0).show(|ui: &mut Ui| {
-                        ui.text("Theme").show();
-                        ui.dropdown(&mut sel_theme, vec!["Dark Velvet".to_string()]).id("theme_dd").width(220.0).height(36.0).show();
-                    });
-                    ui.column().gap(6.0).show(|ui: &mut Ui| {
-                        ui.text("Env").show();
-                        ui.dropdown(&mut sel_env, vec!["Prod".to_string()]).id("env_dd").width(240.0).height(36.0).show();
-                    });
-                    ui.column().gap(6.0).show(|ui: &mut Ui| {
-                        ui.text("Log Severity").show();
-                        ui.dropdown(&mut sel_log, levels.clone()).id("log_dd").width(160.0).height(36.0).show();
+            ui.container()
+                .fill_x()
+                .column()
+                .gap(18.0)
+                .show(|ui: &mut Ui| {
+                    ui.row().fill_x().gap(24.0).show(|ui: &mut Ui| {
+                        ui.column().gap(6.0).show(|ui: &mut Ui| {
+                            ui.text("Theme").show();
+                            ui.dropdown(&mut sel_theme, vec!["Dark Velvet".to_string()])
+                                .id("theme_dd")
+                                .width(220.0)
+                                .height(36.0)
+                                .show();
+                        });
+                        ui.column().gap(6.0).show(|ui: &mut Ui| {
+                            ui.text("Env").show();
+                            ui.dropdown(&mut sel_env, vec!["Prod".to_string()])
+                                .id("env_dd")
+                                .width(240.0)
+                                .height(36.0)
+                                .show();
+                        });
+                        ui.column().gap(6.0).show(|ui: &mut Ui| {
+                            ui.text("Log Severity").show();
+                            ui.dropdown(&mut sel_log, levels.clone())
+                                .id("log_dd")
+                                .width(160.0)
+                                .height(36.0)
+                                .show();
+                        });
                     });
                 });
-            });
         }
         layout_cache = std::mem::take(&mut next_layout_cache);
         screen_layout_cache = std::mem::take(&mut next_screen_layout_cache);
@@ -1128,72 +1293,132 @@ mod tests {
 
         {
             let mut ui = create_test_ui(
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             ui.mouse_x = click_x;
             ui.mouse_y = click_y;
             ui.clicked = true;
 
-            ui.container().fill_x().column().gap(18.0).show(|ui: &mut Ui| {
-                ui.row().fill_x().gap(24.0).show(|ui: &mut Ui| {
-                    ui.column().gap(6.0).show(|ui: &mut Ui| {
-                        ui.text("Theme").show();
-                        ui.dropdown(&mut sel_theme, vec!["Dark Velvet".to_string()]).id("theme_dd").width(220.0).height(36.0).show();
-                    });
-                    ui.column().gap(6.0).show(|ui: &mut Ui| {
-                        ui.text("Env").show();
-                        ui.dropdown(&mut sel_env, vec!["Prod".to_string()]).id("env_dd").width(240.0).height(36.0).show();
-                    });
-                    ui.column().gap(6.0).show(|ui: &mut Ui| {
-                        ui.text("Log Severity").show();
-                        ui.dropdown(&mut sel_log, levels.clone()).id("log_dd").width(160.0).height(36.0).show();
+            ui.container()
+                .fill_x()
+                .column()
+                .gap(18.0)
+                .show(|ui: &mut Ui| {
+                    ui.row().fill_x().gap(24.0).show(|ui: &mut Ui| {
+                        ui.column().gap(6.0).show(|ui: &mut Ui| {
+                            ui.text("Theme").show();
+                            ui.dropdown(&mut sel_theme, vec!["Dark Velvet".to_string()])
+                                .id("theme_dd")
+                                .width(220.0)
+                                .height(36.0)
+                                .show();
+                        });
+                        ui.column().gap(6.0).show(|ui: &mut Ui| {
+                            ui.text("Env").show();
+                            ui.dropdown(&mut sel_env, vec!["Prod".to_string()])
+                                .id("env_dd")
+                                .width(240.0)
+                                .height(36.0)
+                                .show();
+                        });
+                        ui.column().gap(6.0).show(|ui: &mut Ui| {
+                            ui.text("Log Severity").show();
+                            ui.dropdown(&mut sel_log, levels.clone())
+                                .id("log_dd")
+                                .width(160.0)
+                                .height(36.0)
+                                .show();
+                        });
                     });
                 });
-            });
         }
         layout_cache = std::mem::take(&mut next_layout_cache);
         screen_layout_cache = std::mem::take(&mut next_screen_layout_cache);
         widget_window_map = std::mem::take(&mut next_widget_window_map);
 
-        println!("After Frame 2 click: log open_state = {:?}", interaction_state.get(&Id::from_u64(open_id_log)));
-        assert_eq!(interaction_state.get(&Id::from_u64(open_id_log)).copied().unwrap_or(0.0), 1.0);
+        println!(
+            "After Frame 2 click: log open_state = {:?}",
+            interaction_state.get(&Id::from_u64(open_id_log))
+        );
+        assert_eq!(
+            interaction_state
+                .get(&Id::from_u64(open_id_log))
+                .copied()
+                .unwrap_or(0.0),
+            1.0
+        );
 
         // Frame 3: Next frame (mouse still at click pos, clicked = false)
         {
             let mut ui = create_test_ui(
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             ui.mouse_x = click_x;
             ui.mouse_y = click_y;
             ui.clicked = false;
 
-            ui.container().fill_x().column().gap(18.0).show(|ui: &mut Ui| {
-                ui.row().fill_x().gap(24.0).show(|ui: &mut Ui| {
-                    ui.column().gap(6.0).show(|ui: &mut Ui| {
-                        ui.text("Theme").show();
-                        ui.dropdown(&mut sel_theme, vec!["Dark Velvet".to_string()]).id("theme_dd").width(220.0).height(36.0).show();
-                    });
-                    ui.column().gap(6.0).show(|ui: &mut Ui| {
-                        ui.text("Env").show();
-                        ui.dropdown(&mut sel_env, vec!["Prod".to_string()]).id("env_dd").width(240.0).height(36.0).show();
-                    });
-                    ui.column().gap(6.0).show(|ui: &mut Ui| {
-                        ui.text("Log Severity").show();
-                        ui.dropdown(&mut sel_log, levels.clone()).id("log_dd").width(160.0).height(36.0).show();
+            ui.container()
+                .fill_x()
+                .column()
+                .gap(18.0)
+                .show(|ui: &mut Ui| {
+                    ui.row().fill_x().gap(24.0).show(|ui: &mut Ui| {
+                        ui.column().gap(6.0).show(|ui: &mut Ui| {
+                            ui.text("Theme").show();
+                            ui.dropdown(&mut sel_theme, vec!["Dark Velvet".to_string()])
+                                .id("theme_dd")
+                                .width(220.0)
+                                .height(36.0)
+                                .show();
+                        });
+                        ui.column().gap(6.0).show(|ui: &mut Ui| {
+                            ui.text("Env").show();
+                            ui.dropdown(&mut sel_env, vec!["Prod".to_string()])
+                                .id("env_dd")
+                                .width(240.0)
+                                .height(36.0)
+                                .show();
+                        });
+                        ui.column().gap(6.0).show(|ui: &mut Ui| {
+                            ui.text("Log Severity").show();
+                            ui.dropdown(&mut sel_log, levels.clone())
+                                .id("log_dd")
+                                .width(160.0)
+                                .height(36.0)
+                                .show();
+                        });
                     });
                 });
-            });
         }
-        println!("After Frame 3 idle: log open_state = {:?}", interaction_state.get(&Id::from_u64(open_id_log)));
-        assert_eq!(interaction_state.get(&Id::from_u64(open_id_log)).copied().unwrap_or(0.0), 1.0);
+        println!(
+            "After Frame 3 idle: log open_state = {:?}",
+            interaction_state.get(&Id::from_u64(open_id_log))
+        );
+        assert_eq!(
+            interaction_state
+                .get(&Id::from_u64(open_id_log))
+                .copied()
+                .unwrap_or(0.0),
+            1.0
+        );
     }
 
     #[test]
@@ -1226,50 +1451,100 @@ mod tests {
                 .gap(24.0)
                 .show(|ui: &mut Ui| {
                     // Header card
-                    ui.container().fill_x().padding_all(20.0).show(|ui: &mut Ui| {
-                        ui.text("Header Card").show();
-                    });
+                    ui.container()
+                        .fill_x()
+                        .padding_all(20.0)
+                        .show(|ui: &mut Ui| {
+                            ui.text("Header Card").show();
+                        });
 
                     // Section 1
-                    ui.container().fill_x().padding_all(18.0).column().gap(18.0).show(|ui: &mut Ui| {
-                        ui.text("Section 1").show();
-                        ui.row().fill_x().gap(24.0).show(|ui: &mut Ui| {
-                            ui.column().gap(6.0).show(|ui: &mut Ui| {
-                                ui.text("Color Theme").show();
-                                ui.dropdown(sel_theme, vec!["Dark Velvet".to_string()]).id("theme_dropdown").width(220.0).height(36.0).show();
-                            });
-                            ui.column().gap(6.0).show(|ui: &mut Ui| {
-                                ui.text("Environment").show();
-                                ui.dropdown(sel_env, vec!["Production".to_string()]).id("env_dropdown").width(240.0).height(36.0).show();
-                            });
-                            ui.column().gap(6.0).show(|ui: &mut Ui| {
-                                ui.text("Log Severity").show();
-                                ui.dropdown(sel_log, vec!["Trace".to_string(), "Info".to_string(), "Warn".to_string()]).id("log_dropdown").width(160.0).height(36.0).show();
+                    ui.container()
+                        .fill_x()
+                        .padding_all(18.0)
+                        .column()
+                        .gap(18.0)
+                        .show(|ui: &mut Ui| {
+                            ui.text("Section 1").show();
+                            ui.row().fill_x().gap(24.0).show(|ui: &mut Ui| {
+                                ui.column().gap(6.0).show(|ui: &mut Ui| {
+                                    ui.text("Color Theme").show();
+                                    ui.dropdown(sel_theme, vec!["Dark Velvet".to_string()])
+                                        .id("theme_dropdown")
+                                        .width(220.0)
+                                        .height(36.0)
+                                        .show();
+                                });
+                                ui.column().gap(6.0).show(|ui: &mut Ui| {
+                                    ui.text("Environment").show();
+                                    ui.dropdown(sel_env, vec!["Production".to_string()])
+                                        .id("env_dropdown")
+                                        .width(240.0)
+                                        .height(36.0)
+                                        .show();
+                                });
+                                ui.column().gap(6.0).show(|ui: &mut Ui| {
+                                    ui.text("Log Severity").show();
+                                    ui.dropdown(
+                                        sel_log,
+                                        vec![
+                                            "Trace".to_string(),
+                                            "Info".to_string(),
+                                            "Warn".to_string(),
+                                        ],
+                                    )
+                                    .id("log_dropdown")
+                                    .width(160.0)
+                                    .height(36.0)
+                                    .show();
+                                });
                             });
                         });
-                    });
 
                     // Section 2
-                    ui.container().fill_x().padding_all(18.0).column().gap(18.0).show(|ui: &mut Ui| {
-                        ui.text("Section 2").show();
-                        ui.column().gap(6.0).show(|ui: &mut Ui| {
-                            ui.text("Primary Compute Region").show();
-                            ui.dropdown(sel_reg, vec!["us-east-1".to_string(), "us-west-2".to_string()]).id("region_dropdown").fill_x().height(40.0).show();
+                    ui.container()
+                        .fill_x()
+                        .padding_all(18.0)
+                        .column()
+                        .gap(18.0)
+                        .show(|ui: &mut Ui| {
+                            ui.text("Section 2").show();
+                            ui.column().gap(6.0).show(|ui: &mut Ui| {
+                                ui.text("Primary Compute Region").show();
+                                ui.dropdown(
+                                    sel_reg,
+                                    vec!["us-east-1".to_string(), "us-west-2".to_string()],
+                                )
+                                .id("region_dropdown")
+                                .fill_x()
+                                .height(40.0)
+                                .show();
+                            });
                         });
-                    });
                 });
         };
 
         // Frame 1: Initial layout pass
         {
             let mut ui = create_test_ui(
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
-            render(&mut ui, &mut selected_theme, &mut selected_env, &mut selected_log_level, &mut selected_region);
+            render(
+                &mut ui,
+                &mut selected_theme,
+                &mut selected_env,
+                &mut selected_log_level,
+                &mut selected_region,
+            );
         }
         layout_cache = std::mem::take(&mut next_layout_cache);
         screen_layout_cache = std::mem::take(&mut next_screen_layout_cache);
@@ -1289,22 +1564,36 @@ mod tests {
             Id::from_u64(hasher.finish())
         };
 
-        let log_rect = screen_layout_cache.get(&log_id).cloned().expect("log_dropdown rect");
+        let log_rect = screen_layout_cache
+            .get(&log_id)
+            .cloned()
+            .expect("log_dropdown rect");
         println!("log_rect on screen: {:?}", log_rect);
 
         // Frame 2: Click on log_dropdown
         {
             let mut ui = create_test_ui(
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             ui.mouse_x = log_rect.origin.x + log_rect.size.width / 2.0;
             ui.mouse_y = log_rect.origin.y + log_rect.size.height / 2.0;
             ui.clicked = true;
-            render(&mut ui, &mut selected_theme, &mut selected_env, &mut selected_log_level, &mut selected_region);
+            render(
+                &mut ui,
+                &mut selected_theme,
+                &mut selected_env,
+                &mut selected_log_level,
+                &mut selected_region,
+            );
         }
         layout_cache = std::mem::take(&mut next_layout_cache);
         screen_layout_cache = std::mem::take(&mut next_screen_layout_cache);
@@ -1324,31 +1613,45 @@ mod tests {
             dropdown_open_key(Id::from_u64(hasher.finish())).raw()
         };
 
-        let reg_rect = screen_layout_cache.get(&reg_id).cloned().expect("region_dropdown rect");
+        let reg_rect = screen_layout_cache
+            .get(&reg_id)
+            .cloned()
+            .expect("region_dropdown rect");
         println!("reg_rect on screen: {:?}", reg_rect);
 
         // Frame 3: Click on region_dropdown
         {
             let mut ui = create_test_ui(
-                &mut scroll_state, &mut cursor_state, &mut interaction_state,
-                &layout_cache, &mut next_layout_cache,
-                &screen_layout_cache, &mut next_screen_layout_cache,
-                &widget_window_map, &mut next_widget_window_map,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
                 &image_sizes,
             );
             ui.mouse_x = reg_rect.origin.x + reg_rect.size.width / 2.0;
             ui.mouse_y = reg_rect.origin.y + reg_rect.size.height / 2.0;
             ui.clicked = true;
-            render(&mut ui, &mut selected_theme, &mut selected_env, &mut selected_log_level, &mut selected_region);
+            render(
+                &mut ui,
+                &mut selected_theme,
+                &mut selected_env,
+                &mut selected_log_level,
+                &mut selected_region,
+            );
         }
         let _ = std::mem::take(&mut next_layout_cache);
         let _ = std::mem::take(&mut next_screen_layout_cache);
         let _ = std::mem::take(&mut next_widget_window_map);
 
-        println!("Showcase after Frame 3 click on region: reg open_state = {:?}, log open_state = {:?}",
+        println!(
+            "Showcase after Frame 3 click on region: reg open_state = {:?}, log open_state = {:?}",
             interaction_state.get(&Id::from_u64(open_id_reg)),
             interaction_state.get(&Id::from_u64(open_id_log))
         );
     }
 }
-

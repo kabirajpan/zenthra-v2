@@ -8,8 +8,8 @@ use wgpu::util::DeviceExt;
 #[derive(Copy, Clone, Pod, Zeroable)]
 pub struct BlurUniforms {
     pub texel_size: [f32; 2], // 1/src_w, 1/src_h
-    pub offset:     f32,      // Kawase sample offset (radius-scaled)
-    pub direction:  f32,      // box blur: 0.0=horizontal 1.0=vertical
+    pub offset: f32,          // Kawase sample offset (radius-scaled)
+    pub direction: f32,       // box blur: 0.0=horizontal 1.0=vertical
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -25,11 +25,11 @@ pub enum BlurPassKind {
 
 pub struct BlurPipeline {
     pub downsample_pipeline: wgpu::RenderPipeline,
-    pub upsample_pipeline:   wgpu::RenderPipeline,
-    pub box_pipeline:        wgpu::RenderPipeline,
-    pub uniform_bgl:         wgpu::BindGroupLayout,
-    pub texture_bgl:         wgpu::BindGroupLayout,
-    pub sampler:             wgpu::Sampler,
+    pub upsample_pipeline: wgpu::RenderPipeline,
+    pub box_pipeline: wgpu::RenderPipeline,
+    pub uniform_bgl: wgpu::BindGroupLayout,
+    pub texture_bgl: wgpu::BindGroupLayout,
+    pub sampler: wgpu::Sampler,
 }
 
 impl BlurPipeline {
@@ -111,8 +111,8 @@ impl BlurPipeline {
         };
 
         let downsample_pipeline = mk_pipeline("Blur Downsample Pipeline", "fs_downsample");
-        let upsample_pipeline   = mk_pipeline("Blur Upsample Pipeline",   "fs_upsample");
-        let box_pipeline        = mk_pipeline("Blur Box Pipeline",         "fs_box");
+        let upsample_pipeline = mk_pipeline("Blur Upsample Pipeline", "fs_upsample");
+        let box_pipeline = mk_pipeline("Blur Box Pipeline", "fs_box");
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Blur Sampler"),
@@ -152,7 +152,13 @@ impl BlurPipeline {
         kind: BlurPassKind,
     ) {
         let direction = match &kind {
-            BlurPassKind::Box { horizontal } => if *horizontal { 0.0 } else { 1.0 },
+            BlurPassKind::Box { horizontal } => {
+                if *horizontal {
+                    0.0
+                } else {
+                    1.0
+                }
+            }
             _ => 0.0,
         };
 
@@ -205,7 +211,7 @@ impl BlurPipeline {
     ) {
         let pipeline = match kind {
             BlurPassKind::Downsample => &self.downsample_pipeline,
-            BlurPassKind::Upsample   => &self.upsample_pipeline,
+            BlurPassKind::Upsample => &self.upsample_pipeline,
             BlurPassKind::Box { .. } => &self.box_pipeline,
         };
 
@@ -247,12 +253,20 @@ impl BlurPipeline {
         kind: BlurPassKind,
     ) {
         let Some(cache) = &scratch.cache else {
-            self.run_pass(device, encoder, src_view, dst_view, src_w, src_h, offset, kind);
+            self.run_pass(
+                device, encoder, src_view, dst_view, src_w, src_h, offset, kind,
+            );
             return;
         };
 
         let direction = match &kind {
-            BlurPassKind::Box { horizontal } => if *horizontal { 0.0 } else { 1.0 },
+            BlurPassKind::Box { horizontal } => {
+                if *horizontal {
+                    0.0
+                } else {
+                    1.0
+                }
+            }
             _ => 0.0,
         };
         let uniforms = BlurUniforms {
@@ -314,28 +328,37 @@ pub struct BlurScratchCache {
 // Allocated once and re-created only on window resize.
 // ─────────────────────────────────────────────────────────────────────────────
 pub struct BlurScratch {
-    pub width:    u32,
-    pub height:   u32,
-    pub format:   wgpu::TextureFormat,
+    pub width: u32,
+    pub height: u32,
+    pub format: wgpu::TextureFormat,
     // Full-resolution ping-pong pair used to snapshot scene + composite
-    pub full_a:   wgpu::Texture,
+    pub full_a: wgpu::Texture,
     pub full_a_v: wgpu::TextureView,
-    pub full_b:   wgpu::Texture,
+    pub full_b: wgpu::Texture,
     pub full_b_v: wgpu::TextureView,
     // 4 mip levels for the Kawase pyramid (half, quarter, eighth, sixteenth)
-    pub mips:     [wgpu::Texture; 4],
-    pub mips_v:   [wgpu::TextureView; 4],
-    pub mip_w:    [u32; 4],
-    pub mip_h:    [u32; 4],
-    pub cache:    Option<BlurScratchCache>,
+    pub mips: [wgpu::Texture; 4],
+    pub mips_v: [wgpu::TextureView; 4],
+    pub mip_w: [u32; 4],
+    pub mip_h: [u32; 4],
+    pub cache: Option<BlurScratchCache>,
 }
 
 impl BlurScratch {
-    pub fn new(device: &wgpu::Device, width: u32, height: u32, format: wgpu::TextureFormat) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) -> Self {
         let mk = |w: u32, h: u32, label: &str| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
-                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -367,9 +390,8 @@ impl BlurScratch {
 
         // SAFETY: exactly 4 elements
         let mips: [wgpu::Texture; 4] = mips_raw.try_into().unwrap();
-        let mips_v: [wgpu::TextureView; 4] = std::array::from_fn(|i| {
-            mips[i].create_view(&wgpu::TextureViewDescriptor::default())
-        });
+        let mips_v: [wgpu::TextureView; 4] =
+            std::array::from_fn(|i| mips[i].create_view(&wgpu::TextureViewDescriptor::default()));
 
         Self {
             width,
@@ -457,7 +479,9 @@ fn run_kawase_pyramid(
                 kind: BlurPassKind,
                 encoder: &mut wgpu::CommandEncoder| {
         if let Some(q) = queue {
-            pipeline.run_pass_cached(device, q, encoder, scratch, src, sview, dview, sw, sh, off, kind);
+            pipeline.run_pass_cached(
+                device, q, encoder, scratch, src, sview, dview, sw, sh, off, kind,
+            );
         } else {
             pipeline.run_pass(device, encoder, sview, dview, sw, sh, off, kind);
         }
@@ -518,18 +542,34 @@ pub fn run_kawase_backdrop<'a>(
 ) -> &'a wgpu::TextureView {
     if radius <= 0.0 {
         pipeline.run_pass_cached(
-            device, queue, encoder, scratch,
-            BlurSrcTex::FullA, scene_view, &scratch.full_b_v,
-            scratch.width, scratch.height, 0.0, BlurPassKind::Upsample,
+            device,
+            queue,
+            encoder,
+            scratch,
+            BlurSrcTex::FullA,
+            scene_view,
+            &scratch.full_b_v,
+            scratch.width,
+            scratch.height,
+            0.0,
+            BlurPassKind::Upsample,
         );
         return &scratch.full_b_v;
     }
 
     if radius < 5.0 {
         pipeline.run_pass_cached(
-            device, queue, encoder, scratch,
-            BlurSrcTex::FullA, scene_view, &scratch.full_b_v,
-            scratch.width, scratch.height, radius, BlurPassKind::Downsample,
+            device,
+            queue,
+            encoder,
+            scratch,
+            BlurSrcTex::FullA,
+            scene_view,
+            &scratch.full_b_v,
+            scratch.width,
+            scratch.height,
+            radius,
+            BlurPassKind::Downsample,
         );
         return &scratch.full_b_v;
     }
@@ -569,16 +609,20 @@ pub fn run_kawase_blur(
     device: &wgpu::Device,
     encoder: &mut wgpu::CommandEncoder,
     scene_view: &wgpu::TextureView, // full-res source
-    out_view:   &wgpu::TextureView, // full-res output
-    radius:     f32,                // blur radius in pixels (logical)
+    out_view: &wgpu::TextureView,   // full-res output
+    radius: f32,                    // blur radius in pixels (logical)
 ) {
     if radius <= 0.0 {
         // Just copy scene_view to out_view if radius is 0
         pipeline.run_pass(
-            device, encoder,
-            scene_view, out_view,
-            scratch.width, scratch.height,
-            0.0, BlurPassKind::Upsample,
+            device,
+            encoder,
+            scene_view,
+            out_view,
+            scratch.width,
+            scratch.height,
+            0.0,
+            BlurPassKind::Upsample,
         );
         return;
     }
@@ -588,10 +632,14 @@ pub fn run_kawase_blur(
     if radius < 5.0 {
         // Full resolution single-pass blur (0 downsampling). Very crisp and subtle!
         pipeline.run_pass(
-            device, encoder,
-            scene_view, out_view,
-            scratch.width, scratch.height,
-            radius, BlurPassKind::Downsample,
+            device,
+            encoder,
+            scene_view,
+            out_view,
+            scratch.width,
+            scratch.height,
+            radius,
+            BlurPassKind::Downsample,
         );
         return;
     }
@@ -607,24 +655,21 @@ pub fn run_kawase_blur(
     };
 
     run_kawase_pyramid(
-        pipeline,
-        scratch,
-        device,
-        None,
-        encoder,
-        scene_view,
-        num_passes,
-        radius,
+        pipeline, scratch, device, None, encoder, scene_view, num_passes, radius,
     );
 
     // ── 3. Final upsample mip[0] → out_view (full res) ───────────────────
     {
         let offset = 0.5 * radius / num_passes as f32;
         pipeline.run_pass(
-            device, encoder,
-            &scratch.mips_v[0], out_view,
-            scratch.mip_w[0], scratch.mip_h[0],
-            offset, BlurPassKind::Upsample,
+            device,
+            encoder,
+            &scratch.mips_v[0],
+            out_view,
+            scratch.mip_w[0],
+            scratch.mip_h[0],
+            offset,
+            BlurPassKind::Upsample,
         );
     }
 }
@@ -635,21 +680,29 @@ pub fn run_box_blur(
     device: &wgpu::Device,
     encoder: &mut wgpu::CommandEncoder,
     scene_view: &wgpu::TextureView, // full-res source
-    out_view:   &wgpu::TextureView, // full-res output
-    radius:     f32,                // blur radius in pixels (logical)
+    out_view: &wgpu::TextureView,   // full-res output
+    radius: f32,                    // blur radius in pixels (logical)
 ) {
     // Pass 1: Horizontal box blur (scene -> mip[0])
     pipeline.run_pass(
-        device, encoder,
-        scene_view, &scratch.mips_v[0],
-        scratch.width, scratch.height,
-        radius, BlurPassKind::Box { horizontal: true },
+        device,
+        encoder,
+        scene_view,
+        &scratch.mips_v[0],
+        scratch.width,
+        scratch.height,
+        radius,
+        BlurPassKind::Box { horizontal: true },
     );
     // Pass 2: Vertical box blur (mip[0] -> out_view)
     pipeline.run_pass(
-        device, encoder,
-        &scratch.mips_v[0], out_view,
-        scratch.mip_w[0], scratch.mip_h[0],
-        radius, BlurPassKind::Box { horizontal: false },
+        device,
+        encoder,
+        &scratch.mips_v[0],
+        out_view,
+        scratch.mip_w[0],
+        scratch.mip_h[0],
+        radius,
+        BlurPassKind::Box { horizontal: false },
     );
 }

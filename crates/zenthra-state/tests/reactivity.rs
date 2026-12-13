@@ -1,6 +1,6 @@
-use zenthra_state::*;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use zenthra_state::*;
 
 #[test]
 fn test_signal_basic() {

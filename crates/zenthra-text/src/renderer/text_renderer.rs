@@ -1,12 +1,12 @@
-use std::sync::Arc;
 use crate::prelude::*;
-use crate::traits::font_provider::FontProvider;
-use crate::traits::rasterizer::Rasterizer;
 use crate::primitives::atlas::GlyphAtlas;
 use crate::primitives::pipeline::ZentypePipeline;
+use crate::traits::font_provider::FontProvider;
+use crate::traits::rasterizer::Rasterizer;
 use crate::types::VerticalAlignment;
-use zenthra_core::Color;
+use std::sync::Arc;
 use wgpu::util::DeviceExt;
+use zenthra_core::Color;
 
 /// A managed renderer for Zentype that handles atlas management,
 /// pipeline state, and efficient batching.
@@ -15,12 +15,12 @@ pub struct TextRenderer {
     rasterizer: Box<dyn Rasterizer>,
     atlas: GlyphAtlas,
     pipeline: ZentypePipeline,
-    
+
     // GPU Resources
     instance_buffer: Option<wgpu::Buffer>,
     instances: Vec<GlyphInstance>,
     device: Arc<wgpu::Device>,
-    
+
     // Metrics
     screen_size: [f32; 2],
 }
@@ -28,15 +28,15 @@ pub struct TextRenderer {
 impl TextRenderer {
     /// Creates a new TextRenderer with the provided engine implementations.
     pub fn new(
-        device: Arc<wgpu::Device>, 
-        queue: &wgpu::Queue, 
+        device: Arc<wgpu::Device>,
+        queue: &wgpu::Queue,
         config: &wgpu::SurfaceConfiguration,
         font_provider: Box<dyn FontProvider>,
         rasterizer: Box<dyn Rasterizer>,
         atlas: GlyphAtlas,
     ) -> Self {
         let pipeline = ZentypePipeline::new(&device, &atlas, config);
-        
+
         let screen_size = [config.width as f32, config.height as f32];
         pipeline.update_screen_size(queue, screen_size[0], screen_size[1]);
 
@@ -65,19 +65,26 @@ impl TextRenderer {
     /// Prepares a string for rendering in the current frame at the specified position.
     /// This will shape the text and ensure all required glyphs are in the atlas.
     /// Returns the ShapedBuffer which can be used for hit-testing and interactivity.
-    pub fn draw(&mut self, queue: &wgpu::Queue, text: &str, pos: [f32; 2], options: &TextOptions) -> ShapedBuffer {
+    pub fn draw(
+        &mut self,
+        queue: &wgpu::Queue,
+        text: &str,
+        pos: [f32; 2],
+        options: &TextOptions,
+    ) -> ShapedBuffer {
         // 1. Ensure the shaper knows the available width for alignment/wrapping
         // Use a sufficiently large layout area to avoid clipping text that might scroll into view
         let layout_width = options.max_width.unwrap_or(20000.0);
         let layout_height = options.max_height.unwrap_or(20000.0);
 
-        self.font_provider.set_layout_size(layout_width, layout_height);
-        
+        self.font_provider
+            .set_layout_size(layout_width, layout_height);
+
         // --- Handle wrapping within the padded area ---
         let mut final_options = options.clone();
         // Always enforce layout_width as the shaper boundary to respect padding
         final_options.max_width = Some(layout_width);
-        
+
         // 2. Shape text with the final bounding options
         let buffer = self.font_provider.shape(text, &final_options);
 
@@ -98,7 +105,9 @@ impl TextRenderer {
         let mut render_pos = pos;
         render_pos[1] += y_offset;
 
-        let mut new_instances = self.pipeline.generate_instances(&buffer, &self.atlas, render_pos, &final_options);
+        let mut new_instances =
+            self.pipeline
+                .generate_instances(&buffer, &self.atlas, render_pos, &final_options);
         self.instances.append(&mut new_instances);
 
         buffer
@@ -118,12 +127,17 @@ impl TextRenderer {
         });
     }
 
-    fn calculate_valign_offset(&self, buffer: &ShapedBuffer, pos: [f32; 2], options: &TextOptions) -> f32 {
+    fn calculate_valign_offset(
+        &self,
+        buffer: &ShapedBuffer,
+        pos: [f32; 2],
+        options: &TextOptions,
+    ) -> f32 {
         if let Some(valign) = options.valign {
             let (_, content_height) = buffer.content_size();
             let max_h = options.max_height.unwrap_or(self.screen_size[1] - pos[1]);
             let available_height = max_h;
-            
+
             match valign {
                 VerticalAlignment::Top => 0.0,
                 VerticalAlignment::Center => (available_height - content_height) / 2.0,
@@ -133,7 +147,7 @@ impl TextRenderer {
             0.0
         }
     }
-    
+
     fn calculate_visual_shift(&self, buffer: &ShapedBuffer, options: &TextOptions) -> f32 {
         let font_size = options.font_size;
         let actual_lh = if options.line_height > 3.0 {
@@ -148,29 +162,38 @@ impl TextRenderer {
     }
 
     /// Finds the character index at the given screen-space coordinates.
-    /// This handles the translation from screen space to text-local space, 
+    /// This handles the translation from screen space to text-local space,
     /// accounting for position and padding.
-    pub fn hit_test(&self, buffer: &ShapedBuffer, pos: [f32; 2], options: &TextOptions, mouse_pos: [f32; 2]) -> usize {
+    pub fn hit_test(
+        &self,
+        buffer: &ShapedBuffer,
+        pos: [f32; 2],
+        options: &TextOptions,
+        mouse_pos: [f32; 2],
+    ) -> usize {
         let y_offset = self.calculate_valign_offset(buffer, pos, options);
         let v_shift = self.calculate_visual_shift(buffer, options);
-        
-        let x = mouse_pos[0] - pos[0]; 
-        let y = mouse_pos[1] - pos[1] - y_offset - v_shift; 
-        
+
+        let x = mouse_pos[0] - pos[0];
+        let y = mouse_pos[1] - pos[1] - y_offset - v_shift;
+
         buffer.index_at(x, y)
     }
 
     /// Returns the screen-space position for a given character index.
-    pub fn position_at(&self, buffer: &ShapedBuffer, pos: [f32; 2], options: &TextOptions, index: usize) -> Option<[f32; 2]> {
+    pub fn position_at(
+        &self,
+        buffer: &ShapedBuffer,
+        pos: [f32; 2],
+        options: &TextOptions,
+        index: usize,
+    ) -> Option<[f32; 2]> {
         let y_offset = self.calculate_valign_offset(buffer, pos, options);
         let v_shift = self.calculate_visual_shift(buffer, options);
-        
-        buffer.position_at(index).map(|(lx, ly)| {
-            [
-                lx + pos[0],
-                ly + pos[1] + y_offset + v_shift,
-            ]
-        })
+
+        buffer
+            .position_at(index)
+            .map(|(lx, ly)| [lx + pos[0], ly + pos[1] + y_offset + v_shift])
     }
 
     /// Submits the accumulated text instances to the provided RenderPass.
@@ -180,8 +203,9 @@ impl TextRenderer {
         }
 
         // 1. Update instance buffer if necessary
-        let required_size = (self.instances.len() * std::mem::size_of::<GlyphInstance>()) as wgpu::BufferAddress;
-        
+        let required_size =
+            (self.instances.len() * std::mem::size_of::<GlyphInstance>()) as wgpu::BufferAddress;
+
         // Reallocate if null or too small
         let recreate = match &self.instance_buffer {
             Some(buf) => buf.size() < required_size,
@@ -189,21 +213,25 @@ impl TextRenderer {
         };
 
         if recreate {
-            self.instance_buffer = Some(self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Zentype Instance Buffer"),
-                contents: bytemuck::cast_slice(&self.instances),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            }));
+            self.instance_buffer = Some(self.device.create_buffer_init(
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("Zentype Instance Buffer"),
+                    contents: bytemuck::cast_slice(&self.instances),
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                },
+            ));
         } else if let Some(_buf) = &self.instance_buffer {
             // In a real high-performance app, we would use a staging buffer or queue.write_buffer
             // but for Level 2 default, we prioritize simplicity until Phase 10.
             // Actually, we can't write to a vertex buffer easily without a queue here.
             // Let's just recreate for now (simple) and optimize in Phase 8.
-            self.instance_buffer = Some(self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Zentype Instance Buffer"),
-                contents: bytemuck::cast_slice(&self.instances),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            }));
+            self.instance_buffer = Some(self.device.create_buffer_init(
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("Zentype Instance Buffer"),
+                    contents: bytemuck::cast_slice(&self.instances),
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                },
+            ));
         }
 
         // 2. Perform the draw call
@@ -222,7 +250,8 @@ impl TextRenderer {
     /// Updates the projection matrix to match the new surface size.
     pub fn resize(&mut self, queue: &wgpu::Queue, width: u32, height: u32) {
         self.screen_size = [width as f32, height as f32];
-        self.pipeline.update_screen_size(queue, self.screen_size[0], self.screen_size[1]);
+        self.pipeline
+            .update_screen_size(queue, self.screen_size[0], self.screen_size[1]);
     }
 
     /// Access the underlying font system.

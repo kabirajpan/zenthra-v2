@@ -60,18 +60,22 @@ impl ZentypePipeline {
         let vertical_shift = visual_ascent - first_line_y;
 
         let clip = options.clip_rect.unwrap_or([0.0, 0.0, 9999.0, 9999.0]);
-        let sf = if options.scale_factor > 0.0 { options.scale_factor } else { 1.0 };
+        let sf = if options.scale_factor > 0.0 {
+            options.scale_factor
+        } else {
+            1.0
+        };
 
         // --- 2. HIGHLIGHT RENDERING ---
         if has_highlight {
             let highlight_color = options.highlight_color.unwrap();
-            
+
             for line in buffer.lines() {
                 if line.width > 0.0 {
                     instances.push(crate::types::glyph::GlyphInstance {
                         pos: [
-                            ((pos[0] + line.x) * sf).round(), 
-                            ((pos[1] + line.y + vertical_shift - visual_ascent) * sf).round()
+                            ((pos[0] + line.x) * sf).round(),
+                            ((pos[1] + line.y + vertical_shift - visual_ascent) * sf).round(),
                         ],
                         size: [(line.width * sf).round(), (actual_lh * sf).round()],
                         uv_pos: [0.0, 0.0],

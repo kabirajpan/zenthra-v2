@@ -1,9 +1,11 @@
+use crate::ui::{DrawCommand, RectDraw};
 use zenthra_core::{Background, BoxStyle, Color};
 use zenthra_render::RectInstance;
-use crate::ui::{DrawCommand, RectDraw};
 
 /// Resolves background styling into GPU shader parameters.
-pub fn resolve_background(bg: &Option<Background>) -> (
+pub fn resolve_background(
+    bg: &Option<Background>,
+) -> (
     [f32; 4], // color
     [f32; 4], // color2
     [f32; 4], // color3
@@ -31,17 +33,32 @@ pub fn resolve_background(bg: &Option<Background>) -> (
                 let c3 = stops.get(2).map(|s| s.color.to_array()).unwrap_or(c2);
                 let c4 = stops.get(3).map(|s| s.color.to_array()).unwrap_or(c3);
                 let s0 = stops.get(0).map(|s| s.position).unwrap_or(0.0);
-                let s1 = stops.get(1).map(|s| s.position).unwrap_or(if count == 2 { 1.0 } else { 0.5 });
-                let s2 = stops.get(2).map(|s| s.position).unwrap_or(if count == 3 { 1.0 } else { 0.667 });
+                let s1 =
+                    stops
+                        .get(1)
+                        .map(|s| s.position)
+                        .unwrap_or(if count == 2 { 1.0 } else { 0.5 });
+                let s2 = stops.get(2).map(|s| s.position).unwrap_or(if count == 3 {
+                    1.0
+                } else {
+                    0.667
+                });
                 let s3 = stops.get(3).map(|s| s.position).unwrap_or(1.0);
                 (
-                    c1, c2, c3, c4,
+                    c1,
+                    c2,
+                    c3,
+                    c4,
                     [1.0, angle_rad, count as f32, 0.0],
                     [s0, s1, s2, s3],
                     true,
                 )
             }
-            zenthra_core::Gradient::Radial { anchor, radius, stops } => {
+            zenthra_core::Gradient::Radial {
+                anchor,
+                radius,
+                stops,
+            } => {
                 let count = stops.len().clamp(2, 4);
                 let c1 = stops.get(0).map(|s| s.color.to_array()).unwrap_or([0.0; 4]);
                 let c2 = stops.get(1).map(|s| s.color.to_array()).unwrap_or(c1);
@@ -52,7 +69,10 @@ pub fn resolve_background(bg: &Option<Background>) -> (
                 let s2 = stops.get(2).map(|s| s.position).unwrap_or(0.667);
                 let _s3 = stops.get(3).map(|s| s.position).unwrap_or(1.0);
                 (
-                    c1, c2, c3, c4,
+                    c1,
+                    c2,
+                    c3,
+                    c4,
                     [2.0, count as f32, anchor.0, anchor.1],
                     [s0, s1, s2, *radius],
                     true,
@@ -64,7 +84,10 @@ pub fn resolve_background(bg: &Option<Background>) -> (
                 let c3 = points.get(2).map(|p| p.1.to_array()).unwrap_or(c1);
                 let c4 = points.get(3).map(|p| p.1.to_array()).unwrap_or(c2);
                 (
-                    c1, c2, c3, c4,
+                    c1,
+                    c2,
+                    c3,
+                    c4,
                     [3.0, points.len() as f32, 0.5, 0.5],
                     [0.0, 0.333, 0.667, 1.0],
                     true,
@@ -132,11 +155,11 @@ impl BoxStyleExt for BoxStyle {
         scale: f32,
     ) -> RectInstance {
         let bg_opt = effective_bg.cloned().or_else(|| self.bg.clone());
-        let (c1, c2, c3, c4, gradient_params, gradient_stops, _) =
-            resolve_background(&bg_opt);
+        let (c1, c2, c3, c4, gradient_params, gradient_stops, _) = resolve_background(&bg_opt);
 
         let bw = effective_border_width.unwrap_or_else(|| self.border_width());
-        let bc = effective_border_color.unwrap_or_else(|| self.border_color().unwrap_or(Color::TRANSPARENT));
+        let bc = effective_border_color
+            .unwrap_or_else(|| self.border_color().unwrap_or(Color::TRANSPARENT));
 
         let visual_w = w * scale;
         let visual_h = h * scale;
@@ -180,9 +203,11 @@ impl BoxStyleExt for BoxStyle {
         let bg_opt = effective_bg.cloned().or_else(|| self.bg.clone());
         let (_, _, _, _, _, _, is_bg_visible) = resolve_background(&bg_opt);
         let bw = effective_border_width.unwrap_or_else(|| self.border_width());
-        let bc = effective_border_color.unwrap_or_else(|| self.border_color().unwrap_or(Color::TRANSPARENT));
+        let bc = effective_border_color
+            .unwrap_or_else(|| self.border_color().unwrap_or(Color::TRANSPARENT));
 
-        let has_visible_draw = is_bg_visible || (bc.a > 0.0 && bw > 0.0) || self.shadow_color.is_some();
+        let has_visible_draw =
+            is_bg_visible || (bc.a > 0.0 && bw > 0.0) || self.shadow_color.is_some();
         if !has_visible_draw {
             return None;
         }
@@ -200,7 +225,16 @@ impl BoxStyleExt for BoxStyle {
     }
 
     fn build_rect(&self, ox: f32, oy: f32, w: f32, h: f32) -> Option<RectInstance> {
-        self.build_rect_styled(ox, oy, w, h, self.bg.as_ref(), self.border_color(), Some(self.border_width()), 1.0)
+        self.build_rect_styled(
+            ox,
+            oy,
+            w,
+            h,
+            self.bg.as_ref(),
+            self.border_color(),
+            Some(self.border_width()),
+            1.0,
+        )
     }
 
     fn draw(&self, target: &mut Vec<DrawCommand>, ox: f32, oy: f32, w: f32, h: f32) -> bool {

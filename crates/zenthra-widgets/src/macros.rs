@@ -371,7 +371,12 @@ impl Style {
 
     #[inline]
     pub fn padding(t: f32, r: f32, b: f32, l: f32) -> StateProp {
-        StateProp::Padding(zenthra_core::EdgeInsets { top: t, right: r, bottom: b, left: l })
+        StateProp::Padding(zenthra_core::EdgeInsets {
+            top: t,
+            right: r,
+            bottom: b,
+            left: l,
+        })
     }
 
     #[inline]
@@ -391,7 +396,12 @@ impl Style {
 
     #[inline]
     pub fn margin(t: f32, r: f32, b: f32, l: f32) -> StateProp {
-        StateProp::Margin(zenthra_core::EdgeInsets { top: t, right: r, bottom: b, left: l })
+        StateProp::Margin(zenthra_core::EdgeInsets {
+            top: t,
+            right: r,
+            bottom: b,
+            left: l,
+        })
     }
 
     #[inline]
@@ -1162,8 +1172,12 @@ mod tests {
     }
 
     impl<'u, 'a> Styleable for TestBoxWidget<'u, 'a> {
-        fn box_style_mut(&mut self) -> &mut BoxStyle { &mut self.style }
-        fn box_style(&self) -> &BoxStyle { &self.style }
+        fn box_style_mut(&mut self) -> &mut BoxStyle {
+            &mut self.style
+        }
+        fn box_style(&self) -> &BoxStyle {
+            &self.style
+        }
     }
 
     impl_box_style_methods!(TestBoxWidget);
@@ -1235,10 +1249,7 @@ mod tests {
                 Cursor::Pointer,
                 Tooltip::new("Hover tooltip"),
             ])
-            .active([
-                Transform::scale(0.95),
-                Style::opacity(0.8),
-            ]);
+            .active([Transform::scale(0.95), Style::opacity(0.8)]);
 
         assert_eq!(widget.style.min_width, Some(50.0));
         assert_eq!(widget.style.max_width, Some(500.0));

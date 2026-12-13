@@ -22,12 +22,12 @@ pub struct BackdropUniforms {
 }
 
 pub struct BlitPipeline {
-    pub pipeline:          wgpu::RenderPipeline,
+    pub pipeline: wgpu::RenderPipeline,
     pub backdrop_pipeline: wgpu::RenderPipeline,
-    pub bgl:               wgpu::BindGroupLayout,
-    pub backdrop_bgl:      wgpu::BindGroupLayout,
-    pub sampler:           wgpu::Sampler,
-    pub nearest_sampler:   wgpu::Sampler,
+    pub bgl: wgpu::BindGroupLayout,
+    pub backdrop_bgl: wgpu::BindGroupLayout,
+    pub sampler: wgpu::Sampler,
+    pub nearest_sampler: wgpu::Sampler,
 }
 
 impl BlitPipeline {
@@ -58,18 +58,16 @@ impl BlitPipeline {
 
         let backdrop_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Blit Backdrop BGL"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
                 },
-            ],
+                count: None,
+            }],
         });
 
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -154,7 +152,14 @@ impl BlitPipeline {
             ..Default::default()
         });
 
-        Self { pipeline, backdrop_pipeline, bgl, backdrop_bgl, sampler, nearest_sampler }
+        Self {
+            pipeline,
+            backdrop_pipeline,
+            bgl,
+            backdrop_bgl,
+            sampler,
+            nearest_sampler,
+        }
     }
 
     /// Blit `src_view` into the current render pass target.
@@ -213,7 +218,10 @@ impl BlitPipeline {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: dst_view,
                 resolve_target: None,
-                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations {
+                    load,
+                    store: wgpu::StoreOp::Store,
+                },
                 depth_slice: None,
             })],
             depth_stencil_attachment: None,
@@ -286,12 +294,10 @@ impl BlitPipeline {
         let uniform_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Blit Backdrop Uniform BG"),
             layout: &self.backdrop_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform_buf.as_entire_binding(),
-                },
-            ],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buf.as_entire_binding(),
+            }],
         });
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -300,7 +306,10 @@ impl BlitPipeline {
                 view: dst_view,
                 resolve_target: None,
                 // Load existing content, blend rounded blurred rect on top
-                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
                 depth_slice: None,
             })],
             depth_stencil_attachment: None,

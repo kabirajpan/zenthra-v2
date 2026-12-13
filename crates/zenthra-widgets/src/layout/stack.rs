@@ -157,11 +157,18 @@ impl<'u, 'a> StackBuilder<'u, 'a> {
         self.ui.cursor_x = self.ui.base_x;
         self.ui.cursor_y = self.ui.base_y;
 
-        // Apply clip rect if requested
+        // Apply clip rect if requested (intersected with parent viewport so nested clips cannot widen)
         if self.clip {
             if let Some(w) = self.style.width {
                 if let Some(h) = self.style.height {
-                    self.ui.current_viewport = Rect::new(ox + prev_offset_x, oy + prev_offset_y, w, h);
+                    let rx = ox + prev_offset_x;
+                    let ry = oy + prev_offset_y;
+                    let x0 = rx.max(prev_viewport.origin.x);
+                    let y0 = ry.max(prev_viewport.origin.y);
+                    let x1 = (rx + w).min(prev_viewport.origin.x + prev_viewport.size.width);
+                    let y1 = (ry + h).min(prev_viewport.origin.y + prev_viewport.size.height);
+                    self.ui.current_viewport =
+                        Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0));
                 }
             }
         }
@@ -198,18 +205,30 @@ impl<'u, 'a> StackBuilder<'u, 'a> {
         let mut w = if self.style.fill_x {
             self.ui.max_x - ox
         } else {
-            self.style.width.unwrap_or(content_w + self.style.padding.horizontal() + 2.0 * border_w)
+            self.style
+                .width
+                .unwrap_or(content_w + self.style.padding.horizontal() + 2.0 * border_w)
         };
         let mut h = if self.style.fill_y {
             self.ui.max_y - oy
         } else {
-            self.style.height.unwrap_or(content_h + self.style.padding.vertical() + 2.0 * border_w)
+            self.style
+                .height
+                .unwrap_or(content_h + self.style.padding.vertical() + 2.0 * border_w)
         };
 
-        if let Some(min_w) = self.style.min_width { w = w.max(min_w); }
-        if let Some(max_w) = self.style.max_width { w = w.min(max_w); }
-        if let Some(min_h) = self.style.min_height { h = h.max(min_h); }
-        if let Some(max_h) = self.style.max_height { h = h.min(max_h); }
+        if let Some(min_w) = self.style.min_width {
+            w = w.max(min_w);
+        }
+        if let Some(max_w) = self.style.max_width {
+            w = w.min(max_w);
+        }
+        if let Some(min_h) = self.style.min_height {
+            h = h.max(min_h);
+        }
+        if let Some(max_h) = self.style.max_height {
+            h = h.min(max_h);
+        }
 
         self.ui.record_layout(id, Rect::new(ox, oy, w, h));
 
@@ -246,26 +265,37 @@ impl<'u, 'a> StackBuilder<'u, 'a> {
         let mut children_draws_mut = children_draws;
 
         for (i, (start, end)) in child_ranges.iter().enumerate() {
-            if i >= child_sizes.len() { break; }
+            if i >= child_sizes.len() {
+                break;
+            }
             let (cw, ch) = child_sizes[i];
 
-            let tx = ox + self.style.padding.left + border_w + match self.halign {
-                Align::Center => (inner_w - cw).max(0.0) / 2.0,
-                Align::Right => inner_w - cw,
-                _ => 0.0,
-            };
+            let tx = ox
+                + self.style.padding.left
+                + border_w
+                + match self.halign {
+                    Align::Center => (inner_w - cw).max(0.0) / 2.0,
+                    Align::Right => inner_w - cw,
+                    _ => 0.0,
+                };
 
-            let ty = oy + self.style.padding.top + border_w + match self.valign {
-                Align::Center => (inner_h - ch).max(0.0) / 2.0,
-                Align::Bottom => inner_h - ch,
-                _ => 0.0,
-            };
+            let ty = oy
+                + self.style.padding.top
+                + border_w
+                + match self.valign {
+                    Align::Center => (inner_h - ch).max(0.0) / 2.0,
+                    Align::Bottom => inner_h - ch,
+                    _ => 0.0,
+                };
 
             let (origin_x, origin_y) = self.child_origins.get(i).copied().unwrap_or_else(|| {
                 children_draws_mut
                     .get(*start)
                     .map(|d| draw_origin(d))
-                    .unwrap_or((ox + self.style.padding.left + border_w, oy + self.style.padding.top + border_w))
+                    .unwrap_or((
+                        ox + self.style.padding.left + border_w,
+                        oy + self.style.padding.top + border_w,
+                    ))
             });
 
             let dx = tx - origin_x;
@@ -426,17 +456,33 @@ mod tests {
         let img = HashMap::new();
 
         let mut ui = Ui::new(
-            800, 600, 1.0, None, Vec::new(), None,
-            (0.0, 0.0), false,
-            &mut scroll, &mut cursor, &mut inter,
-            None, None, false, false, 0.0,
-            &l_cache, &mut nl_cache,
-            &sl_cache, &mut nsl_cache,
-            &ww_map, &mut nww_map,
+            800,
+            600,
+            1.0,
+            None,
+            Vec::new(),
+            None,
+            (0.0, 0.0),
+            false,
+            &mut scroll,
+            &mut cursor,
+            &mut inter,
+            None,
+            None,
+            false,
+            false,
+            0.0,
+            &l_cache,
+            &mut nl_cache,
+            &sl_cache,
+            &mut nsl_cache,
+            &ww_map,
+            &mut nww_map,
             &img,
         );
 
-        let stack = ui.stack()
+        let stack = ui
+            .stack()
             .width(300.0)
             .height(200.0)
             .padding_all(10.0)
@@ -453,8 +499,14 @@ mod tests {
         assert_eq!(stack.style.padding.top, 10.0);
         assert_eq!(stack.style.margin.top, 5.0);
         assert_eq!(stack.style.radius, [8.0; 4]);
-        assert_eq!(stack.style.bg, Some(Background::Solid(Color::rgb(0.1, 0.12, 0.15))));
-        assert_eq!(stack.style.border, Border::Solid(Color::rgb(0.3, 0.4, 0.5), 2.0));
+        assert_eq!(
+            stack.style.bg,
+            Some(Background::Solid(Color::rgb(0.1, 0.12, 0.15)))
+        );
+        assert_eq!(
+            stack.style.border,
+            Border::Solid(Color::rgb(0.3, 0.4, 0.5), 2.0)
+        );
         assert_eq!(stack.halign, Align::Center);
         assert_eq!(stack.valign, Align::Center);
     }

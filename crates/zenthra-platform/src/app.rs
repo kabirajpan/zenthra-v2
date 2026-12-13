@@ -1,5 +1,5 @@
-use crate::window::Window;
 use crate::event::PlatformEvent;
+use crate::window::Window;
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -84,7 +84,12 @@ impl App {
         self
     }
 
-    pub fn icon_from_rgba(mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<Self, winit::window::BadIcon> {
+    pub fn icon_from_rgba(
+        mut self,
+        rgba: Vec<u8>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, winit::window::BadIcon> {
         let icon = winit::window::Icon::from_rgba(rgba, width, height)?;
         self.icon = Some(icon);
         Ok(self)
@@ -204,14 +209,16 @@ struct AppRunner {
 
 impl AppRunner {
     fn render(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(window) = &mut self.window else { return };
+        let Some(window) = &mut self.window else {
+            return;
+        };
 
         let mut needs_redraw = false;
 
         let mut request_redraw_at = None;
         let mut actions = Vec::new();
         if let Some(draw_fn) = &mut self.draw_fn {
-            let mut frame = Frame { 
+            let mut frame = Frame {
                 window,
                 events: &self.pending_events,
                 request_redraw_at: None,
@@ -223,9 +230,9 @@ impl AppRunner {
             actions = frame.window_actions;
         }
         self.pending_events.clear();
-        
+
         self.next_wakeup = request_redraw_at;
-        
+
         let mut should_close = false;
         for action in actions {
             match action {
@@ -256,10 +263,14 @@ impl AppRunner {
                 WindowAction::SetSize(w, h) => {
                     window.winit_window.set_fullscreen(None);
                     window.winit_window.set_maximized(false);
-                    let _ = window.winit_window.request_inner_size(winit::dpi::LogicalSize::new(w, h));
+                    let _ = window
+                        .winit_window
+                        .request_inner_size(winit::dpi::LogicalSize::new(w, h));
                 }
                 WindowAction::SetPosition(x, y) => {
-                    window.winit_window.set_outer_position(winit::dpi::LogicalPosition::new(x, y));
+                    window
+                        .winit_window
+                        .set_outer_position(winit::dpi::LogicalPosition::new(x, y));
                 }
                 WindowAction::SetCursorHitTest(hittest) => {
                     let _ = window.winit_window.set_cursor_hittest(hittest);
@@ -269,7 +280,7 @@ impl AppRunner {
                 }
             }
         }
-        
+
         if should_close {
             self.window = None;
             event_loop.exit();
@@ -338,30 +349,44 @@ impl ApplicationHandler for AppRunner {
                     true
                 };
                 if needs_redraw {
-                    if let Some(w) = &mut self.window { w.request_redraw(); }
+                    if let Some(w) = &mut self.window {
+                        w.request_redraw();
+                    }
                 }
             }
             WindowEvent::MouseInput { button, state, .. } => {
-                self.pending_events.push(PlatformEvent::MouseButton { button, state });
-                if let Some(w) = &mut self.window { w.request_redraw(); }
+                self.pending_events
+                    .push(PlatformEvent::MouseButton { button, state });
+                if let Some(w) = &mut self.window {
+                    w.request_redraw();
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let (x, y) = match delta {
                     winit::event::MouseScrollDelta::LineDelta(x, y) => (x * 38.0, y * 38.0),
                     winit::event::MouseScrollDelta::PixelDelta(pos) => (pos.x as f32, pos.y as f32),
                 };
-                self.pending_events.push(PlatformEvent::MouseWheel { delta_x: x, delta_y: y });
-                if let Some(w) = &mut self.window { w.request_redraw(); }
+                self.pending_events.push(PlatformEvent::MouseWheel {
+                    delta_x: x,
+                    delta_y: y,
+                });
+                if let Some(w) = &mut self.window {
+                    w.request_redraw();
+                }
             }
             WindowEvent::Touch(touch) => {
                 // Multi-touch tracking for pinch-to-zoom gestures (isolates 2-finger pinch from 1-finger drag)
                 match touch.phase {
                     winit::event::TouchPhase::Started => {
-                        self.touch_points.insert(touch.id, (touch.location.x, touch.location.y));
+                        self.touch_points
+                            .insert(touch.id, (touch.location.x, touch.location.y));
                         if self.touch_points.len() >= 2 {
-                            let pts: Vec<(f64, f64)> = self.touch_points.values().copied().collect();
-                            self.pinch_dist = Some((pts[0].0 - pts[1].0).hypot(pts[0].1 - pts[1].1));
-                            self.pinch_last_center = Some(((pts[0].0 + pts[1].0) * 0.5, (pts[0].1 + pts[1].1) * 0.5));
+                            let pts: Vec<(f64, f64)> =
+                                self.touch_points.values().copied().collect();
+                            self.pinch_dist =
+                                Some((pts[0].0 - pts[1].0).hypot(pts[0].1 - pts[1].1));
+                            self.pinch_last_center =
+                                Some(((pts[0].0 + pts[1].0) * 0.5, (pts[0].1 + pts[1].1) * 0.5));
                             self.touch_is_scroll = true;
                             self.in_pinch = true;
                             // Cancel any active 1-finger pointer drag cleanly so pinch never fights orbit/gizmos
@@ -374,12 +399,18 @@ impl ApplicationHandler for AppRunner {
                         }
                     }
                     winit::event::TouchPhase::Moved => {
-                        self.touch_points.insert(touch.id, (touch.location.x, touch.location.y));
+                        self.touch_points
+                            .insert(touch.id, (touch.location.x, touch.location.y));
                         if self.touch_points.len() >= 2 {
                             self.touch_is_scroll = true;
                             self.in_pinch = true;
-                            let pts: Vec<(f64, f64)> = self.touch_points.values().copied().collect();
-                            let sf = self.window.as_ref().map(|w| w.winit_window.scale_factor() as f32).unwrap_or(1.0);
+                            let pts: Vec<(f64, f64)> =
+                                self.touch_points.values().copied().collect();
+                            let sf = self
+                                .window
+                                .as_ref()
+                                .map(|w| w.winit_window.scale_factor() as f32)
+                                .unwrap_or(1.0);
                             let mid_x = (pts[0].0 + pts[1].0) * 0.5;
                             let mid_y = (pts[0].1 + pts[1].1) * 0.5;
                             let cx = (mid_x as f32) / sf;
@@ -389,10 +420,17 @@ impl ApplicationHandler for AppRunner {
                                 let pdx = (mid_x - prev_mx) as f32 / sf;
                                 let pdy = (mid_y - prev_my) as f32 / sf;
                                 if pdx.abs() > 0.05 || pdy.abs() > 0.05 {
-                                    if let Some(prev) = self.pending_events.iter_mut().rev().find_map(|e| match e {
-                                        PlatformEvent::PinchPan { delta_x, delta_y, center_x, center_y } => Some((delta_x, delta_y, center_x, center_y)),
-                                        _ => None,
-                                    }) {
+                                    if let Some(prev) =
+                                        self.pending_events.iter_mut().rev().find_map(|e| match e {
+                                            PlatformEvent::PinchPan {
+                                                delta_x,
+                                                delta_y,
+                                                center_x,
+                                                center_y,
+                                            } => Some((delta_x, delta_y, center_x, center_y)),
+                                            _ => None,
+                                        })
+                                    {
                                         *prev.0 += pdx;
                                         *prev.1 += pdy;
                                         *prev.2 = cx;
@@ -441,7 +479,10 @@ impl ApplicationHandler for AppRunner {
                     }
                 }
 
-                if !self.in_pinch && touch.phase == winit::event::TouchPhase::Started && self.active_touch_id.is_none() {
+                if !self.in_pinch
+                    && touch.phase == winit::event::TouchPhase::Started
+                    && self.active_touch_id.is_none()
+                {
                     self.active_touch_id = Some(touch.id);
                     self.touch_start_pos = Some((touch.location.x, touch.location.y));
                     self.touch_last_pos = Some((touch.location.x, touch.location.y));
@@ -451,19 +492,31 @@ impl ApplicationHandler for AppRunner {
                 if !self.in_pinch && self.active_touch_id == Some(touch.id) {
                     match touch.phase {
                         winit::event::TouchPhase::Started => {
-                            self.pending_events.push(PlatformEvent::MouseMoved { x: touch.location.x, y: touch.location.y });
-                            self.pending_events.push(PlatformEvent::MouseButton { 
-                                button: winit::event::MouseButton::Left, 
-                                state: winit::event::ElementState::Pressed 
+                            self.pending_events.push(PlatformEvent::MouseMoved {
+                                x: touch.location.x,
+                                y: touch.location.y,
+                            });
+                            self.pending_events.push(PlatformEvent::MouseButton {
+                                button: winit::event::MouseButton::Left,
+                                state: winit::event::ElementState::Pressed,
                             });
                         }
                         winit::event::TouchPhase::Moved => {
-                            let (lx, ly) = self.touch_last_pos.unwrap_or((touch.location.x, touch.location.y));
-                            let (sx, sy) = self.touch_start_pos.unwrap_or((touch.location.x, touch.location.y));
-                            let sf = self.window.as_ref().map(|w| w.winit_window.scale_factor() as f32).unwrap_or(1.0);
+                            let (lx, ly) = self
+                                .touch_last_pos
+                                .unwrap_or((touch.location.x, touch.location.y));
+                            let (sx, sy) = self
+                                .touch_start_pos
+                                .unwrap_or((touch.location.x, touch.location.y));
+                            let sf = self
+                                .window
+                                .as_ref()
+                                .map(|w| w.winit_window.scale_factor() as f32)
+                                .unwrap_or(1.0);
                             let dx = (touch.location.x - lx) as f32 / sf;
                             let dy = (touch.location.y - ly) as f32 / sf;
-                            let total_dist = (touch.location.x - sx).hypot(touch.location.y - sy) / sf as f64;
+                            let total_dist =
+                                (touch.location.x - sx).hypot(touch.location.y - sy) / sf as f64;
                             self.touch_last_pos = Some((touch.location.x, touch.location.y));
 
                             // Touch Slop: once finger moves > 8.0 dp, gesture is classified as a drag/scroll
@@ -472,22 +525,34 @@ impl ApplicationHandler for AppRunner {
                             }
 
                             // Coalesce MouseMoved: update existing MouseMoved in queue
-                            if let Some(pos) = self.pending_events.iter_mut().rev().find_map(|e| match e {
-                                PlatformEvent::MouseMoved { x, y } => Some((x, y)),
-                                _ => None,
-                            }) {
+                            if let Some(pos) =
+                                self.pending_events.iter_mut().rev().find_map(|e| match e {
+                                    PlatformEvent::MouseMoved { x, y } => Some((x, y)),
+                                    _ => None,
+                                })
+                            {
                                 *pos.0 = touch.location.x;
                                 *pos.1 = touch.location.y;
                             } else {
-                                self.pending_events.push(PlatformEvent::MouseMoved { x: touch.location.x, y: touch.location.y });
+                                self.pending_events.push(PlatformEvent::MouseMoved {
+                                    x: touch.location.x,
+                                    y: touch.location.y,
+                                });
                             }
 
                             // Emit TouchScroll (NOT MouseWheel) for UI scroll containers so 1-finger drag never zooms 3D/node canvases
-                            if self.touch_is_scroll && self.touch_points.len() < 2 && (dx.abs() > 0.01 || dy.abs() > 0.01) {
-                                if let Some(delta) = self.pending_events.iter_mut().rev().find_map(|e| match e {
-                                    PlatformEvent::TouchScroll { delta_x, delta_y } => Some((delta_x, delta_y)),
-                                    _ => None,
-                                }) {
+                            if self.touch_is_scroll
+                                && self.touch_points.len() < 2
+                                && (dx.abs() > 0.01 || dy.abs() > 0.01)
+                            {
+                                if let Some(delta) =
+                                    self.pending_events.iter_mut().rev().find_map(|e| match e {
+                                        PlatformEvent::TouchScroll { delta_x, delta_y } => {
+                                            Some((delta_x, delta_y))
+                                        }
+                                        _ => None,
+                                    })
+                                {
                                     *delta.0 += dx;
                                     *delta.1 += dy;
                                 } else {
@@ -499,16 +564,19 @@ impl ApplicationHandler for AppRunner {
                             }
                         }
                         winit::event::TouchPhase::Ended => {
-                            self.pending_events.push(PlatformEvent::MouseMoved { x: touch.location.x, y: touch.location.y });
-                            self.pending_events.push(PlatformEvent::MouseButton { 
-                                button: winit::event::MouseButton::Left, 
-                                state: winit::event::ElementState::Released 
+                            self.pending_events.push(PlatformEvent::MouseMoved {
+                                x: touch.location.x,
+                                y: touch.location.y,
+                            });
+                            self.pending_events.push(PlatformEvent::MouseButton {
+                                button: winit::event::MouseButton::Left,
+                                state: winit::event::ElementState::Released,
                             });
                             // If finger did not drag/scroll beyond slop, this is a tap!
                             if !self.touch_is_scroll {
-                                self.pending_events.push(PlatformEvent::Tap { 
-                                    x: touch.location.x, 
-                                    y: touch.location.y 
+                                self.pending_events.push(PlatformEvent::Tap {
+                                    x: touch.location.x,
+                                    y: touch.location.y,
                                 });
                             }
                             self.active_touch_id = None;
@@ -517,9 +585,9 @@ impl ApplicationHandler for AppRunner {
                             self.touch_is_scroll = false;
                         }
                         winit::event::TouchPhase::Cancelled => {
-                            self.pending_events.push(PlatformEvent::MouseButton { 
-                                button: winit::event::MouseButton::Left, 
-                                state: winit::event::ElementState::Released 
+                            self.pending_events.push(PlatformEvent::MouseButton {
+                                button: winit::event::MouseButton::Left,
+                                state: winit::event::ElementState::Released,
                             });
                             self.active_touch_id = None;
                             self.touch_start_pos = None;
@@ -528,7 +596,9 @@ impl ApplicationHandler for AppRunner {
                         }
                     }
                 }
-                if let Some(w) = &mut self.window { w.request_redraw(); }
+                if let Some(w) = &mut self.window {
+                    w.request_redraw();
+                }
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let winit::keyboard::PhysicalKey::Code(key) = event.physical_key {
@@ -538,7 +608,7 @@ impl ApplicationHandler for AppRunner {
                         self.pending_events.push(PlatformEvent::KeyUp { key });
                     }
                 }
-                
+
                 if event.state == winit::event::ElementState::Pressed {
                     if let Some(text) = event.text {
                         for c in text.chars() {
@@ -548,15 +618,35 @@ impl ApplicationHandler for AppRunner {
                         }
                     }
                 }
-                if let Some(w) = &mut self.window { w.request_redraw(); }
+                if let Some(w) = &mut self.window {
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::Ime(winit::event::Ime::Commit(text)) => {
+                for c in text.chars() {
+                    if c == '\n' {
+                        self.pending_events.push(PlatformEvent::KeyDown {
+                            key: winit::keyboard::KeyCode::Enter,
+                        });
+                    } else if !c.is_control() {
+                        self.pending_events.push(PlatformEvent::CharTyped(c));
+                    }
+                }
+                if let Some(w) = &mut self.window {
+                    w.request_redraw();
+                }
             }
             WindowEvent::Focused(focused) => {
                 self.pending_events.push(PlatformEvent::Focused(focused));
-                if let Some(w) = &mut self.window { w.request_redraw(); }
+                if let Some(w) = &mut self.window {
+                    w.request_redraw();
+                }
             }
             WindowEvent::Occluded(occluded) => {
                 self.pending_events.push(PlatformEvent::Occluded(occluded));
-                if let Some(w) = &mut self.window { w.request_redraw(); }
+                if let Some(w) = &mut self.window {
+                    w.request_redraw();
+                }
             }
             WindowEvent::RedrawRequested => {
                 self.render(event_loop);

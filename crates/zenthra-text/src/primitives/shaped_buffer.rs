@@ -1,5 +1,5 @@
-use crate::types::shaped_glyph::ShapedGlyph;
 use crate::types::line::LineInfo;
+use crate::types::shaped_glyph::ShapedGlyph;
 
 /// A buffer of shaped and positioned glyphs.
 /// This is the final output of a text shaping operation.
@@ -14,7 +14,12 @@ pub struct ShapedBuffer {
 impl ShapedBuffer {
     /// Creates a new empty ShapedBuffer.
     pub fn new(glyphs: Vec<ShapedGlyph>, lines: Vec<LineInfo>, width: f32, height: f32) -> Self {
-        Self { glyphs, lines, width, height }
+        Self {
+            glyphs,
+            lines,
+            width,
+            height,
+        }
     }
 
     /// Returns the list of shaped glyphs in this buffer.
@@ -77,7 +82,9 @@ impl ShapedBuffer {
         let best_line = &self.lines[best_line_idx];
 
         // 2. Find the glyph on that line with the closest X coordinate using character midpoints
-        let line_glyphs: Vec<&crate::types::shaped_glyph::ShapedGlyph> = self.glyphs.iter()
+        let line_glyphs: Vec<&crate::types::shaped_glyph::ShapedGlyph> = self
+            .glyphs
+            .iter()
             .filter(|glyph| (glyph.y - best_line.y).abs() < 2.0)
             .collect();
 
@@ -105,11 +112,9 @@ impl ShapedBuffer {
 
     /// Returns the (x, y) coordinates for a given character byte index.
     pub fn position_at(&self, index: usize) -> Option<(f32, f32)> {
-        self.glyphs.iter()
+        self.glyphs
+            .iter()
             .find(|g| g.cluster == index)
             .map(|g| (g.x, g.y))
     }
 }
-
-
-

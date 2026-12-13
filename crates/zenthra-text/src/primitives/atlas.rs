@@ -1,4 +1,4 @@
-use crate::types::glyph::{GlyphKey, AtlasEntry};
+use crate::types::glyph::{AtlasEntry, GlyphKey};
 
 pub struct GlyphAtlas {
     pub(crate) inner: crate::gpu::atlas::GlyphAtlas,
@@ -15,10 +15,14 @@ impl GlyphAtlas {
         self.inner.get(key).copied()
     }
 
-    pub fn insert(&mut self, queue: &wgpu::Queue, key: GlyphKey, glyph: &crate::types::glyph::RasterizedGlyph) -> AtlasEntry {
+    pub fn insert(
+        &mut self,
+        queue: &wgpu::Queue,
+        key: GlyphKey,
+        glyph: &crate::types::glyph::RasterizedGlyph,
+    ) -> AtlasEntry {
         self.inner.insert(queue, key, glyph)
     }
-
 
     pub fn texture(&self) -> &wgpu::Texture {
         &self.inner.texture
@@ -37,4 +41,3 @@ impl GlyphAtlas {
         self.inner.clear();
     }
 }
-

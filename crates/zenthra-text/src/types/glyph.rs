@@ -19,8 +19,6 @@ pub struct AtlasEntry {
     pub is_color: bool,
 }
 
-
-
 /// Raw pixel data and metrics for a rasterized glyph.
 pub struct RasterizedGlyph {
     /// Width of the rasterized bitmap.
@@ -36,6 +34,5 @@ pub struct RasterizedGlyph {
     /// Whether this is a color glyph.
     pub is_color: bool,
 }
-
 
 pub use zenthra_core::GlyphInstance;

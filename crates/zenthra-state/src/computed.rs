@@ -1,7 +1,7 @@
-use std::cell::RefCell;
-use std::rc::Rc;
 use crate::runtime::{with_subscriber, Subscriber, SubscriberRef, WeakSubscriberRef};
 use crate::signal::Signal;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 struct ComputedSubscriber<T: Clone + 'static> {
     inner: Rc<RefCell<ComputedInner<T>>>,

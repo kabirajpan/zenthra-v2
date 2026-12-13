@@ -1,8 +1,8 @@
+pub use crate::style_ext::resolve_background;
+use crate::style_ext::BoxStyleExt;
 use crate::ui::{DrawCommand, RectDraw, Ui};
 pub use zenthra_core::BorderAlignment;
 use zenthra_core::{Align, BoxStyle, Color, Styleable};
-use crate::style_ext::BoxStyleExt;
-pub use crate::style_ext::resolve_background;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Direction {
@@ -76,7 +76,6 @@ impl<'u, 'a> Styleable for ContainerBuilder<'u, 'a> {
 impl_box_style_methods!(ContainerBuilder);
 impl_interaction_state_methods!(ContainerBuilder);
 
-
 impl<'u, 'a> ContainerBuilder<'u, 'a> {
     pub fn new(ui: &'u mut Ui<'a>) -> Self {
         let id = ui.id();
@@ -130,7 +129,9 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
     pub fn scroll(mut self, enabled: bool) -> Self {
         self.scroll_x = enabled;
         self.scroll_y = enabled;
-        if enabled { self.clip = Some(true); }
+        if enabled {
+            self.clip = Some(true);
+        }
         self
     }
 
@@ -152,13 +153,17 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
 
     pub fn scroll_x(mut self, enabled: bool) -> Self {
         self.scroll_x = enabled;
-        if enabled { self.clip = Some(true); }
+        if enabled {
+            self.clip = Some(true);
+        }
         self
     }
 
     pub fn scroll_y(mut self, enabled: bool) -> Self {
         self.scroll_y = enabled;
-        if enabled { self.clip = Some(true); }
+        if enabled {
+            self.clip = Some(true);
+        }
         self
     }
 
@@ -209,7 +214,6 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         self.valign = align;
         self
     }
-
 
     pub fn gap(mut self, g: f32) -> Self {
         self.gap = g;
@@ -277,7 +281,6 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         self
     }
 
-
     pub fn show<F>(mut self, f: F) -> zenthra_core::Response
     where
         F: FnOnce(&mut Ui),
@@ -318,17 +321,17 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         let prev_offset_x = self.ui.offset_x;
         let prev_offset_y = self.ui.offset_y;
         let prev_viewport = self.ui.current_viewport;
-        
+
         // Take and isolate state maps for children
         let prev_child_sizes = std::mem::take(&mut self.ui.child_sizes);
         let prev_child_ranges = std::mem::take(&mut self.ui.child_draw_ranges);
         let prev_child_origins = std::mem::take(&mut self.ui.child_origins);
         let prev_id_ranges = std::mem::take(&mut self.ui.id_ranges);
         let prev_id_log = std::mem::take(&mut self.ui.id_log);
-        
+
         let prev_max_x = self.ui.max_x;
         let prev_max_y = self.ui.max_y;
-        
+
         let _id_log_start_idx = self.ui.id_log.len();
 
         // Set child environment
@@ -351,14 +354,16 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         let avail_w = if let Some(w) = width {
             w - padding_left - padding_right - 2.0 * border_width
         } else {
-            (prev_max_x - ox - padding_left - padding_right - 2.0 * border_width - margin_right).max(0.0)
+            (prev_max_x - ox - padding_left - padding_right - 2.0 * border_width - margin_right)
+                .max(0.0)
         };
         let avail_h = if let Some(h) = height {
             h - padding_top - padding_bottom - 2.0 * border_width
         } else if self.scroll_y || prev_max_y >= 50_000.0 {
             100_000.0
         } else {
-            (prev_max_y - oy - padding_top - padding_bottom - 2.0 * border_width - margin_bottom).max(0.0)
+            (prev_max_y - oy - padding_top - padding_bottom - 2.0 * border_width - margin_bottom)
+                .max(0.0)
         };
 
         // Important: If we are absolute, our internal boundary is NOT capped by prev_max_x.
@@ -372,7 +377,11 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
 
         self.ui.semantic_stack.push(id);
         let role = self.role.unwrap_or(zenthra_core::Role::Container);
-        self.ui.register_semantic(zenthra_core::SemanticNode::new(id, role, zenthra_core::Rect::new(ox, oy, 0.0, 0.0)));
+        self.ui.register_semantic(zenthra_core::SemanticNode::new(
+            id,
+            role,
+            zenthra_core::Rect::new(ox, oy, 0.0, 0.0),
+        ));
 
         let parent_draws = std::mem::take(&mut self.ui.draws);
 
@@ -380,7 +389,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         let prev_global_ox = self.ui.offset_x;
         let prev_global_oy = self.ui.offset_y;
         let prev_avail_w = self.ui.available_width;
-        
+
         let (sx, sy) = if self.scroll_x || self.scroll_y {
             *self.ui.scroll_state.get(&id).unwrap_or(&(0.0, 0.0))
         } else {
@@ -398,12 +407,43 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
 
         // Update viewport for children if clipping is enabled
         if actual_clip {
-            if let Some((rect, _)) = self.ui.get_recorded_layout(id) {
-                let my_screen_rect = [rect.origin.x + prev_global_ox, rect.origin.y + prev_global_oy, rect.size.width, rect.size.height];
-                let parent_rect = [prev_viewport.origin.x, prev_viewport.origin.y, prev_viewport.size.width, prev_viewport.size.height];
-                let intersected = intersect_rects(my_screen_rect, parent_rect);
-                self.ui.current_viewport = zenthra_core::Rect::new(intersected[0], intersected[1], intersected[2], intersected[3]);
-            }
+            let cached_screen = self.ui.screen_layout_cache.get(&id).copied();
+            let cached_recorded = self.ui.get_recorded_layout(id).map(|(r, _)| r);
+            let (vx, vy) = if self.is_absolute || self.pos_x.is_some() || self.pos_y.is_some() {
+                (ox + prev_global_ox, oy + prev_global_oy)
+            } else if let Some(sr) = cached_screen {
+                (sr.origin.x, sr.origin.y)
+            } else if let Some(r) = cached_recorded {
+                (r.origin.x + prev_global_ox, r.origin.y + prev_global_oy)
+            } else {
+                (ox + prev_global_ox, oy + prev_global_oy)
+            };
+            let vw = width
+                .or_else(|| cached_screen.map(|r| r.size.width))
+                .or_else(|| cached_recorded.map(|r| r.size.width))
+                .unwrap_or((avail_w + padding_left + padding_right + 2.0 * border_width).max(0.0));
+            let vh = height
+                .or_else(|| cached_screen.map(|r| r.size.height))
+                .or_else(|| cached_recorded.map(|r| r.size.height))
+                .unwrap_or((avail_h + padding_top + padding_bottom + 2.0 * border_width).max(0.0));
+            let my_screen_rect = [vx, vy, vw, vh];
+            let parent_rect = [
+                prev_viewport.origin.x,
+                prev_viewport.origin.y,
+                prev_viewport.size.width,
+                prev_viewport.size.height,
+            ];
+            let intersected = if self.is_overlay {
+                my_screen_rect
+            } else {
+                intersect_rects(my_screen_rect, parent_rect)
+            };
+            self.ui.current_viewport = zenthra_core::Rect::new(
+                intersected[0],
+                intersected[1],
+                intersected[2],
+                intersected[3],
+            );
         }
 
         let prev_z = self.ui.current_z_index;
@@ -436,7 +476,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         self.ui.render_mode_stack.pop();
         self.ui.semantic_stack.pop();
         self.ui.current_viewport = prev_viewport;
-        
+
         // Capture everything the children created
         let child_ids_only = std::mem::replace(&mut self.ui.id_log, prev_id_log);
         let child_id_ranges = std::mem::replace(&mut self.ui.id_ranges, prev_id_ranges);
@@ -444,7 +484,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         self.child_sizes = std::mem::replace(&mut self.ui.child_sizes, prev_child_sizes);
         self.child_ranges = std::mem::replace(&mut self.ui.child_draw_ranges, prev_child_ranges);
         self.child_origins = std::mem::replace(&mut self.ui.child_origins, prev_child_origins);
-        
+
         let _id_log_end_idx = child_ids_only.len();
 
         // Restore cursor/base
@@ -488,51 +528,79 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         };
 
         let mut w = if fill_x {
-            (self.ui.max_x - ox - margin_right).max(0.0)  // use parent's right boundary, not global window width
+            (self.ui.max_x - ox - margin_right).max(0.0) // use parent's right boundary, not global window width
         } else {
             width.unwrap_or(content_w + padding_left + padding_right + 2.0 * border_width)
         };
-        
-        if let Some(mw) = max_width { w = w.min(mw); }
-        if let Some(mw) = min_width { w = w.max(mw); }
+
+        if let Some(mw) = max_width {
+            w = w.min(mw);
+        }
+        if let Some(mw) = min_width {
+            w = w.max(mw);
+        }
 
         let mut h = if fill_y {
-            (self.ui.max_y - oy - margin_bottom).max(0.0)  // use parent's bottom boundary, not global window height
+            (self.ui.max_y - oy - margin_bottom).max(0.0) // use parent's bottom boundary, not global window height
         } else {
             height.unwrap_or(content_h + padding_top + padding_bottom + 2.0 * border_width)
         };
 
-        if let Some(mh) = max_height { h = h.min(mh); }
-        if let Some(mh) = min_height { h = h.max(mh); }
+        if let Some(mh) = max_height {
+            h = h.min(mh);
+        }
+        if let Some(mh) = min_height {
+            h = h.max(mh);
+        }
 
         let draw_start = self.ui.draws.len();
-        self.ui.record_layout(id, zenthra_core::Rect::new(ox, oy, w, h));
+        self.ui
+            .record_layout(id, zenthra_core::Rect::new(ox, oy, w, h));
 
         let max_sx = (content_w + padding_left + padding_right - w).max(0.0);
         let max_sy = (content_h + padding_top + padding_bottom - h).max(0.0);
 
-        let (actual_ox, actual_oy, actual_w, actual_h) = if self.is_absolute || self.pos_x.is_some() || self.pos_y.is_some() {
-            (ox + prev_global_ox, oy + prev_global_oy, w, h)
-        } else if let Some(screen_rect) = self.ui.screen_layout_cache.get(&id) {
-            (screen_rect.origin.x, screen_rect.origin.y, screen_rect.size.width, screen_rect.size.height)
-        } else if let Some((rect, _)) = self.ui.get_recorded_layout(id) {
-            (rect.origin.x + prev_global_ox, rect.origin.y + prev_global_oy, rect.size.width, rect.size.height)
-        } else {
-            (ox + prev_global_ox, oy + prev_global_oy, w, h)
-        };
+        let (actual_ox, actual_oy, actual_w, actual_h) =
+            if self.is_absolute || self.pos_x.is_some() || self.pos_y.is_some() {
+                (ox + prev_global_ox, oy + prev_global_oy, w, h)
+            } else if let Some(screen_rect) = self.ui.screen_layout_cache.get(&id) {
+                (
+                    screen_rect.origin.x,
+                    screen_rect.origin.y,
+                    screen_rect.size.width,
+                    screen_rect.size.height,
+                )
+            } else if let Some((rect, _)) = self.ui.get_recorded_layout(id) {
+                (
+                    rect.origin.x + prev_global_ox,
+                    rect.origin.y + prev_global_oy,
+                    rect.size.width,
+                    rect.size.height,
+                )
+            } else {
+                (ox + prev_global_ox, oy + prev_global_oy, w, h)
+            };
 
-        let mouse_in_parent = if self.ui.skip_clip_stack.last().cloned().unwrap_or(false) {
+        let mouse_in_parent = if self.is_overlay {
             true
         } else {
             prev_viewport.contains(zenthra_core::Point::new(self.ui.mouse_x, self.ui.mouse_y))
         };
 
         let can_interact = self.ui.can_interact(id);
-        let raw_hover = mouse_in_parent && self.ui.mouse_in_rect(actual_ox, actual_oy, actual_w, actual_h) && !self.ui.is_occluded(id, self.ui.mouse_x, self.ui.mouse_y);
+        let raw_hover = mouse_in_parent
+            && self
+                .ui
+                .mouse_in_rect(actual_ox, actual_oy, actual_w, actual_h)
+            && !self.ui.is_occluded(id, self.ui.mouse_x, self.ui.mouse_y);
         let container_hover = raw_hover && can_interact;
 
         if container_hover {
-            let eff_cursor = self.hover_state.as_ref().and_then(|h| h.cursor).or(self.cursor);
+            let eff_cursor = self
+                .hover_state
+                .as_ref()
+                .and_then(|h| h.cursor)
+                .or(self.cursor);
             if let Some(cursor) = eff_cursor {
                 self.ui.cursor_icon = cursor;
             }
@@ -541,8 +609,16 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
             }
         }
 
-        let has_hover_overrides = self.hover_state.as_ref().map(|s| s.has_overrides).unwrap_or(false);
-        let has_active_overrides = self.active_state.as_ref().map(|s| s.has_overrides).unwrap_or(false);
+        let has_hover_overrides = self
+            .hover_state
+            .as_ref()
+            .map(|s| s.has_overrides)
+            .unwrap_or(false);
+        let has_active_overrides = self
+            .active_state
+            .as_ref()
+            .map(|s| s.has_overrides)
+            .unwrap_or(false);
 
         let is_interactive = self.role == Some(zenthra_core::Role::Button)
             || self.interactive
@@ -568,16 +644,30 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
 
         let (scroll_x, scroll_y) = if self.scroll_x || self.scroll_y {
             let (mut sx, mut sy) = *self.ui.scroll_state.get(&id).unwrap_or(&(0.0, 0.0));
-            
-            let can_scroll = !self.ui.resize_active 
-                && self.ui.active_drag.as_ref().map(|d| d.id == id).unwrap_or(true);
+
+            let can_scroll = !self.ui.resize_active
+                && self
+                    .ui
+                    .active_drag
+                    .as_ref()
+                    .map(|d| d.id == id)
+                    .unwrap_or(true);
 
             if raw_hover && can_scroll {
                 let mut events = std::mem::take(&mut self.ui.input_events);
                 events.retain(|event| {
                     let mut keep = true;
-                    if let zenthra_platform::event::PlatformEvent::MouseWheel { delta_y, delta_x, .. }
-                    | zenthra_platform::event::PlatformEvent::TouchScroll { delta_y, delta_x, .. } = event {
+                    if let zenthra_platform::event::PlatformEvent::MouseWheel {
+                        delta_y,
+                        delta_x,
+                        ..
+                    }
+                    | zenthra_platform::event::PlatformEvent::TouchScroll {
+                        delta_y,
+                        delta_x,
+                        ..
+                    } = event
+                    {
                         let mut consumed = false;
                         let step_y = *delta_y;
                         let step_x = *delta_x;
@@ -615,7 +705,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                 });
                 self.ui.input_events = events;
             }
-            
+
             sx = sx.clamp(0.0, max_sx);
             sy = sy.clamp(0.0, max_sy);
 
@@ -659,11 +749,11 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
 
             if blur_radius > 0.0 {
                 Some(crate::ui::BackdropBlurDraw {
-                    x:           ox,
-                    y:           oy,
-                    width:       w,
-                    height:      h,
-                    radius:      self.style.gpu_radius(),
+                    x: ox,
+                    y: oy,
+                    width: w,
+                    height: h,
+                    radius: self.style.gpu_radius(),
                     blur_radius,
                     clip_rect: clip,
                     brightness,
@@ -677,11 +767,11 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
             }
         } else if let Some(blur_radius) = self.backdrop_blur {
             Some(crate::ui::BackdropBlurDraw {
-                x:           ox,
-                y:           oy,
-                width:       w,
-                height:      h,
-                radius:      self.style.gpu_radius(),
+                x: ox,
+                y: oy,
+                width: w,
+                height: h,
+                radius: self.style.gpu_radius(),
                 blur_radius,
                 clip_rect: clip,
                 brightness: 1.12,
@@ -694,7 +784,8 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
             None
         };
 
-        let push_overlay = self.is_overlay && !self.ui.skip_clip_stack.last().cloned().unwrap_or(false);
+        let push_overlay =
+            self.is_overlay && !self.ui.skip_clip_stack.last().cloned().unwrap_or(false);
 
         if let Some(shader_id) = self.post_process_shader {
             let blur_radius = if let Some(ref filter) = self.backdrop_filter {
@@ -707,13 +798,15 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                 Some(r)
             } else {
                 None
-            }.or(self.backdrop_blur).unwrap_or(0.0);
+            }
+            .or(self.backdrop_blur)
+            .unwrap_or(0.0);
             let cp = crate::ui::CustomPostProcessDraw {
-                x:           ox,
-                y:           oy,
-                width:       w,
-                height:      h,
-                radius:      self.style.gpu_radius(),
+                x: ox,
+                y: oy,
+                width: w,
+                height: h,
+                radius: self.style.gpu_radius(),
                 blur_radius,
                 shader_id,
                 clip_rect: clip,
@@ -739,21 +832,39 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
 
             let (effective_bg, effective_bw, effective_bc, final_scale) = if container_active {
                 let act_bg = active_overrides.and_then(|o| o.style.bg.as_ref());
-                let act_bw = active_overrides.map(|o| o.style.border_width()).filter(|&w| w > 0.0);
+                let act_bw = active_overrides
+                    .map(|o| o.style.border_width())
+                    .filter(|&w| w > 0.0);
                 let act_bc = active_overrides.and_then(|o| o.style.border_color());
-                let act_scale = active_overrides.map(|o| o.scale).filter(|&s| (s - 1.0).abs() > f32::EPSILON).unwrap_or(1.0);
+                let act_scale = active_overrides
+                    .map(|o| o.scale)
+                    .filter(|&s| (s - 1.0).abs() > f32::EPSILON)
+                    .unwrap_or(1.0);
 
                 (
-                    act_bg.or(hover_overrides.and_then(|o| o.style.bg.as_ref())).or(self.style.bg.as_ref()),
-                    act_bw.or(hover_overrides.map(|o| o.style.border_width()).filter(|&w| w > 0.0)).unwrap_or(border_width),
-                    act_bc.or(hover_overrides.and_then(|o| o.style.border_color())).or(border_color),
+                    act_bg
+                        .or(hover_overrides.and_then(|o| o.style.bg.as_ref()))
+                        .or(self.style.bg.as_ref()),
+                    act_bw
+                        .or(hover_overrides
+                            .map(|o| o.style.border_width())
+                            .filter(|&w| w > 0.0))
+                        .unwrap_or(border_width),
+                    act_bc
+                        .or(hover_overrides.and_then(|o| o.style.border_color()))
+                        .or(border_color),
                     act_scale,
                 )
             } else if container_hover {
                 let hov_bg = hover_overrides.and_then(|o| o.style.bg.as_ref());
-                let hov_bw = hover_overrides.map(|o| o.style.border_width()).filter(|&w| w > 0.0);
+                let hov_bw = hover_overrides
+                    .map(|o| o.style.border_width())
+                    .filter(|&w| w > 0.0);
                 let hov_bc = hover_overrides.and_then(|o| o.style.border_color());
-                let hov_scale = hover_overrides.map(|o| o.scale).filter(|&s| (s - 1.0).abs() > f32::EPSILON).unwrap_or(1.0);
+                let hov_scale = hover_overrides
+                    .map(|o| o.scale)
+                    .filter(|&s| (s - 1.0).abs() > f32::EPSILON)
+                    .unwrap_or(1.0);
 
                 (
                     hov_bg.or(self.style.bg.as_ref()),
@@ -762,12 +873,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                     hov_scale,
                 )
             } else {
-                (
-                    self.style.bg.as_ref(),
-                    border_width,
-                    border_color,
-                    1.0,
-                )
+                (self.style.bg.as_ref(), border_width, border_color, 1.0)
             };
 
             if let Some(rect_inst) = self.style.build_rect_styled(
@@ -781,28 +887,37 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                 final_scale,
             ) {
                 if push_overlay {
-                    self.ui.overlays.push(DrawCommand::Rect(RectDraw { instance: rect_inst }));
+                    self.ui.overlays.push(DrawCommand::Rect(RectDraw {
+                        instance: rect_inst,
+                    }));
                 } else {
-                    self.ui.draws.push(DrawCommand::Rect(RectDraw { instance: rect_inst }));
+                    self.ui.draws.push(DrawCommand::Rect(RectDraw {
+                        instance: rect_inst,
+                    }));
                 }
             }
         }
 
         // Final Translation pass (Always run to keep cache in sync)
         for (i, (start, end)) in self.child_ranges.iter().enumerate() {
-            if i >= target_positions.len() { break; }
+            if i >= target_positions.len() {
+                break;
+            }
             let (tx, ty) = target_positions[i];
-            
+
             let (origin_x, origin_y) = self.child_origins.get(i).copied().unwrap_or_else(|| {
                 self.children_draws
                     .get(*start)
                     .map(|d| draw_origin(d))
-                    .unwrap_or((ox + padding_left + border_width, oy + padding_top + border_width))
+                    .unwrap_or((
+                        ox + padding_left + border_width,
+                        oy + padding_top + border_width,
+                    ))
             });
 
             let dx = tx - origin_x;
             let dy = ty - origin_y;
-            
+
             let final_dx = dx - scroll_x;
             let final_dy = dy - scroll_y;
 
@@ -813,7 +928,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                     set_clip(draw, clip);
                 }
             }
-            
+
             // Shift IDs RECURSIVELY (Layout shift and live scroll delta)
             let delta_sx = scroll_x - sx;
             let delta_sy = scroll_y - sy;
@@ -833,37 +948,42 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         }
 
         if self.draggable_window && container_active {
-            let is_interactive_hovered = self.ui.semantic_nodes.iter().any(|node| {
-                match node.role {
-                    zenthra_core::Role::Button |
-                    zenthra_core::Role::Link |
-                    zenthra_core::Role::CheckBox |
-                    zenthra_core::Role::RadioButton |
-                    zenthra_core::Role::TextInput |
-                    zenthra_core::Role::TextArea |
-                    zenthra_core::Role::Slider |
-                    zenthra_core::Role::Switch |
-                    zenthra_core::Role::Menu => {
-                        if let Some(rect) = self.ui.screen_layout_cache.get(&node.id)
+            let is_interactive_hovered =
+                self.ui.semantic_nodes.iter().any(|node| match node.role {
+                    zenthra_core::Role::Button
+                    | zenthra_core::Role::Link
+                    | zenthra_core::Role::CheckBox
+                    | zenthra_core::Role::RadioButton
+                    | zenthra_core::Role::TextInput
+                    | zenthra_core::Role::TextArea
+                    | zenthra_core::Role::Slider
+                    | zenthra_core::Role::Switch
+                    | zenthra_core::Role::Menu => {
+                        if let Some(rect) = self
+                            .ui
+                            .screen_layout_cache
+                            .get(&node.id)
                             .or_else(|| self.ui.next_screen_layout_cache.get(&node.id))
                         {
-                            rect.contains(zenthra_core::Point::new(self.ui.mouse_x, self.ui.mouse_y))
+                            rect.contains(zenthra_core::Point::new(
+                                self.ui.mouse_x,
+                                self.ui.mouse_y,
+                            ))
                         } else {
                             false
                         }
                     }
                     _ => false,
-                }
-            });
+                });
 
             if !is_interactive_hovered {
                 self.ui.drag();
             }
         }
 
-
         // Flush children draws to parent
-        let push_overlay = self.is_overlay && !self.ui.skip_clip_stack.last().cloned().unwrap_or(false);
+        let push_overlay =
+            self.is_overlay && !self.ui.skip_clip_stack.last().cloned().unwrap_or(false);
         for draw in self.children_draws.drain(..) {
             if push_overlay {
                 self.ui.overlays.push(draw);
@@ -871,7 +991,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                 self.ui.draws.push(draw);
             }
         }
-        
+
         // --- Visual Scrollbars & Dragging ---
         if self.scroll_x || self.scroll_y {
             let bar_thickness = 4.0;
@@ -883,27 +1003,39 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                 let thumb_h = thumb_h.max(20.0);
                 let scroll_ratio = scroll_y / max_sy;
                 let is_hover = !self.ui.resize_active
-                    && self.ui.mouse_in_rect(actual_ox + w - bar_thickness - bar_margin - 2.0, actual_oy + (h - thumb_h) * scroll_ratio, bar_thickness + 4.0, thumb_h)
+                    && mouse_in_parent
+                    && self.ui.mouse_in_rect(
+                        actual_ox + w - bar_thickness - bar_margin - 2.0,
+                        actual_oy + (h - thumb_h) * scroll_ratio,
+                        bar_thickness + 4.0,
+                        thumb_h,
+                    )
                     && !self.ui.is_occluded(id, self.ui.mouse_x, self.ui.mouse_y);
                 let is_dragging = !self.ui.resize_active
-                    && self.ui.active_drag.as_ref().map(|d| d.id == id && d.start_mouse <= -1000.0).unwrap_or(false); 
+                    && self
+                        .ui
+                        .active_drag
+                        .as_ref()
+                        .map(|d| d.id == id && d.start_mouse <= -1000.0)
+                        .unwrap_or(false);
 
                 // Handle Drag Y
                 if !self.ui.resize_active && self.ui.clicked && is_hover {
                     self.ui.active_drag = Some(crate::ui::ScrollDrag {
                         id,
-                        start_mouse: -1000.0 - self.ui.mouse_y, 
+                        start_mouse: -1000.0 - self.ui.mouse_y,
                         start_scroll: scroll_y,
                     });
                 }
-                
+
                 if let Some(drag) = &self.ui.active_drag {
                     if !self.ui.resize_active && drag.id == id && drag.start_mouse <= -1000.0 {
                         let current_marker = -1000.0 - self.ui.mouse_y;
                         let delta = drag.start_mouse - current_marker;
                         let scroll_range = h - thumb_h;
                         if scroll_range > 0.0 {
-                            let new_sy = (drag.start_scroll + (delta / scroll_range) * max_sy).clamp(0.0, max_sy);
+                            let new_sy = (drag.start_scroll + (delta / scroll_range) * max_sy)
+                                .clamp(0.0, max_sy);
                             self.ui.scroll_state.insert(id, (scroll_x, new_sy));
                             self.ui.needs_redraw = true;
                         }
@@ -911,14 +1043,14 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                 }
 
                 {
-                    let color = if is_hover || is_dragging { 
-                        Color::rgba(1.0, 1.0, 1.0, 0.5) 
+                    let color = if is_hover || is_dragging {
+                        Color::rgba(1.0, 1.0, 1.0, 0.5)
                     } else if container_hover && !self.ui.resize_active {
                         Color::rgba(1.0, 1.0, 1.0, 0.2)
                     } else {
                         Color::rgba(1.0, 1.0, 1.0, 0.1)
                     };
-                    
+
                     // Use layout coordinates (ox, oy) for drawing so they are shifted by parents correctly.
                     // But interaction uses actual_ox/actual_oy (screen space).
                     let visual_thumb_x = ox + w - bar_thickness - bar_margin - border_width;
@@ -930,9 +1062,13 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                         width: bar_thickness,
                         height: thumb_h,
                         color,
-                        clip: [ox, oy, w, h], 
+                        clip: [ox, oy, w, h],
                     });
-                    if push_overlay { self.ui.overlays.push(draw); } else { self.ui.draws.push(draw); }
+                    if push_overlay {
+                        self.ui.overlays.push(draw);
+                    } else {
+                        self.ui.draws.push(draw);
+                    }
                 }
             }
 
@@ -942,10 +1078,21 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                 let thumb_w = thumb_w.max(20.0);
                 let scroll_ratio = scroll_x / max_sx;
                 let is_hover = !self.ui.resize_active
-                    && self.ui.mouse_in_rect(actual_ox + (w - thumb_w) * scroll_ratio, actual_oy + h - bar_thickness - bar_margin - 2.0, thumb_w, bar_thickness + 4.0)
+                    && mouse_in_parent
+                    && self.ui.mouse_in_rect(
+                        actual_ox + (w - thumb_w) * scroll_ratio,
+                        actual_oy + h - bar_thickness - bar_margin - 2.0,
+                        thumb_w,
+                        bar_thickness + 4.0,
+                    )
                     && !self.ui.is_occluded(id, self.ui.mouse_x, self.ui.mouse_y);
                 let is_dragging = !self.ui.resize_active
-                    && self.ui.active_drag.as_ref().map(|d| d.id == id && d.start_mouse > -1000.0).unwrap_or(false);
+                    && self
+                        .ui
+                        .active_drag
+                        .as_ref()
+                        .map(|d| d.id == id && d.start_mouse > -1000.0)
+                        .unwrap_or(false);
 
                 if !self.ui.resize_active && self.ui.clicked && is_hover {
                     self.ui.active_drag = Some(crate::ui::ScrollDrag {
@@ -960,8 +1107,10 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                         let delta = self.ui.mouse_x - drag.start_mouse;
                         let scroll_range = w - thumb_w;
                         if scroll_range > 0.0 {
-                            let new_sx = (drag.start_scroll + (delta / scroll_range) * max_sx).clamp(0.0, max_sx);
-                            let (_, current_sy) = *self.ui.scroll_state.get(&id).unwrap_or(&(0.0, 0.0));
+                            let new_sx = (drag.start_scroll + (delta / scroll_range) * max_sx)
+                                .clamp(0.0, max_sx);
+                            let (_, current_sy) =
+                                *self.ui.scroll_state.get(&id).unwrap_or(&(0.0, 0.0));
                             self.ui.scroll_state.insert(id, (new_sx, current_sy));
                             self.ui.needs_redraw = true;
                         }
@@ -969,14 +1118,14 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                 }
 
                 {
-                    let color = if is_hover || is_dragging { 
-                        Color::rgba(1.0, 1.0, 1.0, 0.5) 
+                    let color = if is_hover || is_dragging {
+                        Color::rgba(1.0, 1.0, 1.0, 0.5)
                     } else if container_hover && !self.ui.resize_active {
                         Color::rgba(1.0, 1.0, 1.0, 0.2)
                     } else {
                         Color::rgba(1.0, 1.0, 1.0, 0.1)
                     };
-                    
+
                     let visual_thumb_x = ox + (w - thumb_w) * scroll_ratio;
                     let visual_thumb_y = oy + h - bar_thickness - bar_margin - border_width;
 
@@ -988,20 +1137,29 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                         color,
                         clip: [ox, oy, w, h],
                     });
-                    if push_overlay { self.ui.overlays.push(draw); } else { self.ui.draws.push(draw); }
+                    if push_overlay {
+                        self.ui.overlays.push(draw);
+                    } else {
+                        self.ui.draws.push(draw);
+                    }
                 }
             }
         }
 
         // Bubble IDs up to parent's scope
         self.ui.id_log.extend(child_ids_only);
-        
+
         if !self.is_absolute {
-            self.ui.advance(w + margin_left + margin_right, h + margin_top + margin_bottom, draw_start);
+            self.ui.advance(
+                w + margin_left + margin_right,
+                h + margin_top + margin_bottom,
+                draw_start,
+            );
         }
 
         // Dispatch events
-        self.ui.dispatch_event(id, crate::ui::WidgetEvent::Hover(container_hover));
+        self.ui
+            .dispatch_event(id, crate::ui::WidgetEvent::Hover(container_hover));
 
         if self.ui.clicked && container_hover {
             self.ui.dispatch_event(id, crate::ui::WidgetEvent::Click);
@@ -1010,9 +1168,11 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         let events = std::mem::take(&mut self.ui.input_events);
         for event in &events {
             if let zenthra_platform::event::PlatformEvent::MouseWheel { delta_x, delta_y }
-            | zenthra_platform::event::PlatformEvent::TouchScroll { delta_x, delta_y } = event {
+            | zenthra_platform::event::PlatformEvent::TouchScroll { delta_x, delta_y } = event
+            {
                 if container_hover {
-                    self.ui.dispatch_event(id, crate::ui::WidgetEvent::Scroll(*delta_x, *delta_y));
+                    self.ui
+                        .dispatch_event(id, crate::ui::WidgetEvent::Scroll(*delta_x, *delta_y));
                 }
             }
         }
@@ -1036,37 +1196,72 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         targets: &mut [(f32, f32)],
     ) -> (f32, f32) {
         let n = self.child_sizes.len();
-        if n == 0 { return (0.0, 0.0); }
+        if n == 0 {
+            return (0.0, 0.0);
+        }
 
         let (content_w, content_h) = match self.direction {
             Direction::Row => {
                 let w = self.child_sizes.iter().map(|(w, _)| w).sum::<f32>()
                     + self.gap * (n.saturating_sub(1)) as f32;
-                let h = self.child_sizes.iter().map(|(_, h)| *h).fold(0.0f32, f32::max);
+                let h = self
+                    .child_sizes
+                    .iter()
+                    .map(|(_, h)| *h)
+                    .fold(0.0f32, f32::max);
                 (w, h)
             }
             Direction::Column => {
-                let w = self.child_sizes.iter().map(|(w, _)| *w).fold(0.0f32, f32::max);
+                let w = self
+                    .child_sizes
+                    .iter()
+                    .map(|(w, _)| *w)
+                    .fold(0.0f32, f32::max);
                 let h = self.child_sizes.iter().map(|(_, h)| h).sum::<f32>()
                     + self.gap * (n.saturating_sub(1)) as f32;
                 (w, h)
             }
             Direction::Stack => {
-                let w = self.child_sizes.iter().map(|(w, _)| *w).fold(0.0f32, f32::max);
-                let h = self.child_sizes.iter().map(|(_, h)| *h).fold(0.0f32, f32::max);
+                let w = self
+                    .child_sizes
+                    .iter()
+                    .map(|(w, _)| *w)
+                    .fold(0.0f32, f32::max);
+                let h = self
+                    .child_sizes
+                    .iter()
+                    .map(|(_, h)| *h)
+                    .fold(0.0f32, f32::max);
                 (w, h)
             }
         };
 
-        let real_w = if self.style.width.is_some() || self.style.fill_x { inner_w } else { content_w };
-        let real_h = if self.style.height.is_some() || self.style.fill_y { inner_h } else { content_h };
+        let real_w = if self.style.width.is_some() || self.style.fill_x {
+            inner_w
+        } else {
+            content_w
+        };
+        let real_h = if self.style.height.is_some() || self.style.fill_y {
+            inner_h
+        } else {
+            content_h
+        };
 
         match self.target_halign_valign(ox, oy, real_w, real_h, content_w, content_h, targets) {
             (w, h) => (w, h),
         }
     }
-    
-    fn target_halign_valign(&self, ox: f32, oy: f32, real_w: f32, real_h: f32, content_w: f32, content_h: f32, targets: &mut [(f32, f32)]) -> (f32, f32) {
+
+    fn target_halign_valign(
+        &self,
+        ox: f32,
+        oy: f32,
+        real_w: f32,
+        real_h: f32,
+        content_w: f32,
+        content_h: f32,
+        targets: &mut [(f32, f32)],
+    ) -> (f32, f32) {
         let padding_left = self.style.padding.left;
         let padding_top = self.style.padding.top;
         let border_width = self.style.border_width();
@@ -1074,68 +1269,86 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         match self.direction {
             Direction::Row => {
                 let extra = (real_w - content_w).max(0.0);
-                let mut cx = ox + padding_left + border_width + match self.halign {
-                    Align::Left => 0.0,
-                    Align::Center => extra / 2.0,
-                    Align::Right => extra,
-                    Align::SpaceBetween => 0.0,
-                    Align::SpaceAround => extra / (n as f32 * 2.0),
-                    _ => 0.0,
-                };
+                let mut cx = ox
+                    + padding_left
+                    + border_width
+                    + match self.halign {
+                        Align::Left => 0.0,
+                        Align::Center => extra / 2.0,
+                        Align::Right => extra,
+                        Align::SpaceBetween => 0.0,
+                        Align::SpaceAround => extra / (n as f32 * 2.0),
+                        _ => 0.0,
+                    };
                 let gap = match self.halign {
                     Align::SpaceBetween if n > 1 => extra / (n - 1) as f32,
                     Align::SpaceAround => extra / n as f32,
                     _ => self.gap,
                 };
                 for (i, (cw, ch)) in self.child_sizes.iter().enumerate() {
-                    let cy = oy + padding_top + border_width + match self.valign {
-                        Align::Top => 0.0,
-                        Align::Center => (real_h - ch) / 2.0,
-                        Align::Bottom => real_h - ch,
-                        _ => 0.0,
-                    };
+                    let cy = oy
+                        + padding_top
+                        + border_width
+                        + match self.valign {
+                            Align::Top => 0.0,
+                            Align::Center => (real_h - ch) / 2.0,
+                            Align::Bottom => real_h - ch,
+                            _ => 0.0,
+                        };
                     targets[i] = (cx, cy);
                     cx += cw + gap;
                 }
             }
             Direction::Column => {
                 let extra = (real_h - content_h).max(0.0);
-                let mut cy = oy + padding_top + border_width + match self.valign {
-                    Align::Top => 0.0,
-                    Align::Center => extra / 2.0,
-                    Align::Bottom => extra,
-                    Align::SpaceBetween => 0.0,
-                    Align::SpaceAround => extra / (n as f32 * 2.0),
-                    _ => 0.0,
-                };
+                let mut cy = oy
+                    + padding_top
+                    + border_width
+                    + match self.valign {
+                        Align::Top => 0.0,
+                        Align::Center => extra / 2.0,
+                        Align::Bottom => extra,
+                        Align::SpaceBetween => 0.0,
+                        Align::SpaceAround => extra / (n as f32 * 2.0),
+                        _ => 0.0,
+                    };
                 let gap = match self.valign {
                     Align::SpaceBetween if n > 1 => extra / (n - 1) as f32,
                     Align::SpaceAround => extra / n as f32,
                     _ => self.gap,
                 };
                 for (i, (cw, ch)) in self.child_sizes.iter().enumerate() {
-                    let cx = ox + padding_left + border_width + match self.halign {
-                        Align::Left => 0.0,
-                        Align::Center => (real_w - cw) / 2.0,
-                        Align::Right => real_w - cw,
-                        _ => 0.0,
-                    };
+                    let cx = ox
+                        + padding_left
+                        + border_width
+                        + match self.halign {
+                            Align::Left => 0.0,
+                            Align::Center => (real_w - cw) / 2.0,
+                            Align::Right => real_w - cw,
+                            _ => 0.0,
+                        };
                     targets[i] = (cx, cy);
                     cy += ch + gap;
                 }
             }
             Direction::Stack => {
                 for (i, (cw, ch)) in self.child_sizes.iter().enumerate() {
-                    let cx = ox + padding_left + border_width + match self.halign {
-                        Align::Center => (real_w - cw).max(0.0) / 2.0,
-                        Align::Right => real_w - cw,
-                        _ => 0.0,
-                    };
-                    let cy = oy + padding_top + border_width + match self.valign {
-                        Align::Center => (real_h - ch).max(0.0) / 2.0,
-                        Align::Bottom => real_h - ch,
-                        _ => 0.0,
-                    };
+                    let cx = ox
+                        + padding_left
+                        + border_width
+                        + match self.halign {
+                            Align::Center => (real_w - cw).max(0.0) / 2.0,
+                            Align::Right => real_w - cw,
+                            _ => 0.0,
+                        };
+                    let cy = oy
+                        + padding_top
+                        + border_width
+                        + match self.valign {
+                            Align::Center => (real_h - ch).max(0.0) / 2.0,
+                            Align::Bottom => real_h - ch,
+                            _ => 0.0,
+                        };
                     targets[i] = (cx, cy);
                 }
             }
@@ -1158,7 +1371,9 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         let has_height = self.style.height.is_some() || self.style.fill_y;
 
         let n = self.child_sizes.len();
-        if n == 0 { return (0.0, 0.0); }
+        if n == 0 {
+            return (0.0, 0.0);
+        }
 
         let (main_reversed, cross_reversed) = match self.wrap {
             Wrap::Wrap | Wrap::Auto => (false, false),
@@ -1175,7 +1390,11 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                 let mut row_w = 0.0f32;
 
                 for (i, (cw, _)) in self.child_sizes.iter().enumerate() {
-                    let needed = if current_row.is_empty() { *cw } else { row_w + self.gap + cw };
+                    let needed = if current_row.is_empty() {
+                        *cw
+                    } else {
+                        row_w + self.gap + cw
+                    };
                     if needed > inner_w && !current_row.is_empty() {
                         rows.push(std::mem::take(&mut current_row));
                         current_row.push(i);
@@ -1185,77 +1404,113 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                         row_w = needed;
                     }
                 }
-                if !current_row.is_empty() { rows.push(current_row); }
+                if !current_row.is_empty() {
+                    rows.push(current_row);
+                }
 
-                let row_heights: Vec<f32> = rows.iter().map(|row| {
-                    row.iter().map(|&i| self.child_sizes[i].1).fold(0.0f32, f32::max)
-                }).collect();
+                let row_heights: Vec<f32> = rows
+                    .iter()
+                    .map(|row| {
+                        row.iter()
+                            .map(|&i| self.child_sizes[i].1)
+                            .fold(0.0f32, f32::max)
+                    })
+                    .collect();
 
-                let total_h = row_heights.iter().sum::<f32>() + self.gap * (rows.len().saturating_sub(1)) as f32;
-                let max_row_w = rows.iter().map(|row| {
-                    row.iter().map(|&i| self.child_sizes[i].0).sum::<f32>() + self.gap * (row.len().saturating_sub(1)) as f32
-                }).fold(0.0f32, f32::max);
+                let total_h = row_heights.iter().sum::<f32>()
+                    + self.gap * (rows.len().saturating_sub(1)) as f32;
+                let max_row_w = rows
+                    .iter()
+                    .map(|row| {
+                        row.iter().map(|&i| self.child_sizes[i].0).sum::<f32>()
+                            + self.gap * (row.len().saturating_sub(1)) as f32
+                    })
+                    .fold(0.0f32, f32::max);
 
                 let real_h = if has_height { inner_h } else { total_h };
                 let real_w = if has_width { inner_w } else { max_row_w };
 
                 let mut cy = if cross_reversed {
-                    oy + padding_top + border_width + match self.valign {
-                        Align::Top => total_h,
-                        Align::Center => (real_h + total_h) / 2.0,
-                        Align::Bottom => real_h,
-                        _ => total_h,
-                    }
+                    oy + padding_top
+                        + border_width
+                        + match self.valign {
+                            Align::Top => total_h,
+                            Align::Center => (real_h + total_h) / 2.0,
+                            Align::Bottom => real_h,
+                            _ => total_h,
+                        }
                 } else {
-                    oy + padding_top + border_width + match self.valign {
-                        Align::Center => (real_h - total_h).max(0.0) / 2.0,
-                        Align::Bottom => (real_h - total_h).max(0.0),
-                        _ => 0.0,
-                    }
+                    oy + padding_top
+                        + border_width
+                        + match self.valign {
+                            Align::Center => (real_h - total_h).max(0.0) / 2.0,
+                            Align::Bottom => (real_h - total_h).max(0.0),
+                            _ => 0.0,
+                        }
                 };
 
                 for (ri, row) in rows.iter().enumerate() {
                     let row_h = row_heights[ri];
-                    let row_content_w = row.iter().map(|&i| self.child_sizes[i].0).sum::<f32>() + self.gap * (row.len().saturating_sub(1)) as f32;
+                    let row_content_w = row.iter().map(|&i| self.child_sizes[i].0).sum::<f32>()
+                        + self.gap * (row.len().saturating_sub(1)) as f32;
                     let extra = (real_w - row_content_w).max(0.0);
-                    if cross_reversed { cy -= row_h; }
+                    if cross_reversed {
+                        cy -= row_h;
+                    }
 
                     let mut cx = if main_reversed {
-                        ox + padding_left + border_width + match self.halign {
-                            Align::Left => row_content_w,
-                            Align::Center => (real_w + row_content_w) / 2.0,
-                            Align::Right => real_w,
-                            _ => row_content_w,
-                        }
+                        ox + padding_left
+                            + border_width
+                            + match self.halign {
+                                Align::Left => row_content_w,
+                                Align::Center => (real_w + row_content_w) / 2.0,
+                                Align::Right => real_w,
+                                _ => row_content_w,
+                            }
                     } else {
-                        ox + padding_left + border_width + match self.halign {
-                            Align::Left => 0.0,
-                            Align::Center => extra / 2.0,
-                            Align::Right => extra,
-                            Align::SpaceBetween => 0.0,
-                            Align::SpaceAround => extra / (row.len() as f32 * 2.0),
-                            _ => 0.0,
-                        }
+                        ox + padding_left
+                            + border_width
+                            + match self.halign {
+                                Align::Left => 0.0,
+                                Align::Center => extra / 2.0,
+                                Align::Right => extra,
+                                Align::SpaceBetween => 0.0,
+                                Align::SpaceAround => extra / (row.len() as f32 * 2.0),
+                                _ => 0.0,
+                            }
                     };
 
                     let gap = match self.halign {
-                        Align::SpaceBetween if row.len() > 1 && !main_reversed => extra / (row.len() - 1) as f32,
+                        Align::SpaceBetween if row.len() > 1 && !main_reversed => {
+                            extra / (row.len() - 1) as f32
+                        }
                         Align::SpaceAround if !main_reversed => extra / row.len() as f32,
                         _ => self.gap,
                     };
 
                     for &ci in row {
                         let (cw, ch) = self.child_sizes[ci];
-                        if main_reversed { cx -= cw; }
-                        let child_y = cy + match self.valign {
-                            Align::Center => (row_h - ch) / 2.0,
-                            Align::Bottom => row_h - ch,
-                            _ => 0.0,
-                        };
+                        if main_reversed {
+                            cx -= cw;
+                        }
+                        let child_y = cy
+                            + match self.valign {
+                                Align::Center => (row_h - ch) / 2.0,
+                                Align::Bottom => row_h - ch,
+                                _ => 0.0,
+                            };
                         targets[ci] = (cx, child_y);
-                        if main_reversed { cx -= gap; } else { cx += cw + gap; }
+                        if main_reversed {
+                            cx -= gap;
+                        } else {
+                            cx += cw + gap;
+                        }
                     }
-                    if cross_reversed { cy -= self.gap; } else { cy += row_h + self.gap; }
+                    if cross_reversed {
+                        cy -= self.gap;
+                    } else {
+                        cy += row_h + self.gap;
+                    }
                 }
                 (max_row_w, total_h)
             }
@@ -1265,7 +1520,11 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                 let mut col_h = 0.0f32;
 
                 for (i, (_, ch)) in self.child_sizes.iter().enumerate() {
-                    let needed = if current_col.is_empty() { *ch } else { col_h + self.gap + ch };
+                    let needed = if current_col.is_empty() {
+                        *ch
+                    } else {
+                        col_h + self.gap + ch
+                    };
                     if needed > inner_h && !current_col.is_empty() {
                         cols.push(std::mem::take(&mut current_col));
                         current_col.push(i);
@@ -1275,94 +1534,144 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                         col_h = needed;
                     }
                 }
-                if !current_col.is_empty() { cols.push(current_col); }
+                if !current_col.is_empty() {
+                    cols.push(current_col);
+                }
 
-                let col_widths: Vec<f32> = cols.iter().map(|col| {
-                    col.iter().map(|&i| self.child_sizes[i].0).fold(0.0f32, f32::max)
-                }).collect();
+                let col_widths: Vec<f32> = cols
+                    .iter()
+                    .map(|col| {
+                        col.iter()
+                            .map(|&i| self.child_sizes[i].0)
+                            .fold(0.0f32, f32::max)
+                    })
+                    .collect();
 
-                let total_w = col_widths.iter().sum::<f32>() + self.gap * (cols.len().saturating_sub(1)) as f32;
-                let max_col_h = cols.iter().map(|col| {
-                    col.iter().map(|&i| self.child_sizes[i].1).sum::<f32>() + self.gap * (col.len().saturating_sub(1)) as f32
-                }).fold(0.0f32, f32::max);
+                let total_w = col_widths.iter().sum::<f32>()
+                    + self.gap * (cols.len().saturating_sub(1)) as f32;
+                let max_col_h = cols
+                    .iter()
+                    .map(|col| {
+                        col.iter().map(|&i| self.child_sizes[i].1).sum::<f32>()
+                            + self.gap * (col.len().saturating_sub(1)) as f32
+                    })
+                    .fold(0.0f32, f32::max);
 
                 let real_w = if has_width { inner_w } else { total_w };
                 let real_h = if has_height { inner_h } else { max_col_h };
 
                 let mut cx = if cross_reversed {
-                    ox + padding_left + border_width + match self.halign {
-                        Align::Left => total_w,
-                        Align::Center => (real_w + total_w) / 2.0,
-                        Align::Right => real_w,
-                        _ => total_w,
-                    }
+                    ox + padding_left
+                        + border_width
+                        + match self.halign {
+                            Align::Left => total_w,
+                            Align::Center => (real_w + total_w) / 2.0,
+                            Align::Right => real_w,
+                            _ => total_w,
+                        }
                 } else {
-                    ox + padding_left + border_width + match self.halign {
-                        Align::Center => (real_w - total_w).max(0.0) / 2.0,
-                        Align::Right => (real_w - total_w).max(0.0),
-                        _ => 0.0,
-                    }
+                    ox + padding_left
+                        + border_width
+                        + match self.halign {
+                            Align::Center => (real_w - total_w).max(0.0) / 2.0,
+                            Align::Right => (real_w - total_w).max(0.0),
+                            _ => 0.0,
+                        }
                 };
 
                 for (ci_idx, col) in cols.iter().enumerate() {
                     let col_w = col_widths[ci_idx];
-                    let col_content_h = col.iter().map(|&i| self.child_sizes[i].1).sum::<f32>() + self.gap * (col.len().saturating_sub(1)) as f32;
+                    let col_content_h = col.iter().map(|&i| self.child_sizes[i].1).sum::<f32>()
+                        + self.gap * (col.len().saturating_sub(1)) as f32;
                     let extra = (real_h - col_content_h).max(0.0);
-                    if cross_reversed { cx -= col_w; }
+                    if cross_reversed {
+                        cx -= col_w;
+                    }
 
                     let mut cy = if main_reversed {
-                        oy + padding_top + border_width + match self.valign {
-                            Align::Top => col_content_h,
-                            Align::Center => (real_h + col_content_h) / 2.0,
-                            Align::Bottom => real_h,
-                            _ => col_content_h,
-                        }
+                        oy + padding_top
+                            + border_width
+                            + match self.valign {
+                                Align::Top => col_content_h,
+                                Align::Center => (real_h + col_content_h) / 2.0,
+                                Align::Bottom => real_h,
+                                _ => col_content_h,
+                            }
                     } else {
-                        oy + padding_top + border_width + match self.valign {
-                            Align::Top => 0.0,
-                            Align::Center => extra / 2.0,
-                            Align::Bottom => extra,
-                            Align::SpaceBetween => 0.0,
-                            Align::SpaceAround => extra / (col.len() as f32 * 2.0),
-                            _ => 0.0,
-                        }
+                        oy + padding_top
+                            + border_width
+                            + match self.valign {
+                                Align::Top => 0.0,
+                                Align::Center => extra / 2.0,
+                                Align::Bottom => extra,
+                                Align::SpaceBetween => 0.0,
+                                Align::SpaceAround => extra / (col.len() as f32 * 2.0),
+                                _ => 0.0,
+                            }
                     };
 
                     let gap = match self.valign {
-                        Align::SpaceBetween if col.len() > 1 && !main_reversed => extra / (col.len() - 1) as f32,
+                        Align::SpaceBetween if col.len() > 1 && !main_reversed => {
+                            extra / (col.len() - 1) as f32
+                        }
                         Align::SpaceAround if !main_reversed => extra / col.len() as f32,
                         _ => self.gap,
                     };
 
                     for &ci in col {
                         let (cw, ch) = self.child_sizes[ci];
-                        if main_reversed { cy -= ch; }
-                    let child_x = cx + match self.halign {
-                        Align::Center => (col_w - cw) / 2.0,
-                        Align::Right => col_w - cw,
-                        _ => 0.0,
-                    };
+                        if main_reversed {
+                            cy -= ch;
+                        }
+                        let child_x = cx
+                            + match self.halign {
+                                Align::Center => (col_w - cw) / 2.0,
+                                Align::Right => col_w - cw,
+                                _ => 0.0,
+                            };
                         targets[ci] = (child_x, cy);
-                        if main_reversed { cy -= gap; } else { cy += ch + gap; }
+                        if main_reversed {
+                            cy -= gap;
+                        } else {
+                            cy += ch + gap;
+                        }
                     }
-                    if cross_reversed { cx -= self.gap; } else { cx += col_w + self.gap; }
+                    if cross_reversed {
+                        cx -= self.gap;
+                    } else {
+                        cx += col_w + self.gap;
+                    }
                 }
                 (total_w, max_col_h)
             }
             Direction::Stack => {
-                let w = self.child_sizes.iter().map(|(w, _)| *w).fold(0.0f32, f32::max);
-                let h = self.child_sizes.iter().map(|(_, h)| *h).fold(0.0f32, f32::max);
+                let w = self
+                    .child_sizes
+                    .iter()
+                    .map(|(w, _)| *w)
+                    .fold(0.0f32, f32::max);
+                let h = self
+                    .child_sizes
+                    .iter()
+                    .map(|(_, h)| *h)
+                    .fold(0.0f32, f32::max);
                 for (i, (cw, ch)) in self.child_sizes.iter().enumerate() {
-                    let cx = ox + padding_left + border_width + match self.halign {
-                        Align::Center => (inner_w - cw).max(0.0) / 2.0,
-                        Align::Right => inner_w - cw,
-                        _ => 0.0,
-                    };
-                    let cy = oy + padding_top + border_width + match self.valign {
-                        Align::Center => (inner_h - ch).max(0.0) / 2.0,
-                        Align::Bottom => inner_h - ch,
-                        _ => 0.0,
-                    };
+                    let cx = ox
+                        + padding_left
+                        + border_width
+                        + match self.halign {
+                            Align::Center => (inner_w - cw).max(0.0) / 2.0,
+                            Align::Right => inner_w - cw,
+                            _ => 0.0,
+                        };
+                    let cy = oy
+                        + padding_top
+                        + border_width
+                        + match self.valign {
+                            Align::Center => (inner_h - ch).max(0.0) / 2.0,
+                            Align::Bottom => inner_h - ch,
+                            _ => 0.0,
+                        };
                     targets[i] = (cx, cy);
                 }
                 (w, h)
@@ -1372,7 +1681,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
 }
 
 /// Offset a draw command's position and its clipping rect by (dx, dy).
-fn offset_draw(cmd: &mut DrawCommand, dx: f32, dy: f32) {
+pub(crate) fn offset_draw(cmd: &mut DrawCommand, dx: f32, dy: f32) {
     match cmd {
         DrawCommand::Rect(r) => {
             r.instance.pos[0] += dx;
@@ -1449,13 +1758,12 @@ fn intersect_rects(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     let y1 = a[1].max(b[1]);
     let x2 = (a[0] + a[2]).min(b[0] + b[2]);
     let y2 = (a[1] + a[3]).min(b[1] + b[3]);
-    
+
     let w = (x2 - x1).max(0.0);
     let h = (y2 - y1).max(0.0);
-    
+
     [x1, y1, w, h]
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -1476,18 +1784,34 @@ mod tests {
         let image_sizes = HashMap::new();
 
         let mut ui = Ui::new(
-            800, 600, 1.0, None, Vec::new(), None,
-            (0.0, 0.0), false,
-            &mut scroll_state, &mut cursor_state, &mut interaction_state,
-            None, None, false, false, 0.0,
-            &layout_cache, &mut next_layout_cache,
-            &screen_layout_cache, &mut next_screen_layout_cache,
-            &widget_window_map, &mut next_widget_window_map,
+            800,
+            600,
+            1.0,
+            None,
+            Vec::new(),
+            None,
+            (0.0, 0.0),
+            false,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            None,
+            None,
+            false,
+            false,
+            0.0,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &widget_window_map,
+            &mut next_widget_window_map,
             &image_sizes,
         );
 
         // 1. Inherent/Styleable builder methods write directly to self.style
-        let c = ui.container()
+        let c = ui
+            .container()
             .bg(Color::RED)
             .border((Color::BLUE, 2.0, BorderAlignment::Outside))
             .radius(10.0, 20.0, 30.0, 40.0)
@@ -1496,8 +1820,14 @@ mod tests {
             .width(250.0)
             .height(150.0);
 
-        assert_eq!(c.style.bg, Some(zenthra_core::Background::Solid(Color::RED)));
-        assert_eq!(c.style.border, zenthra_core::Border::Solid(Color::BLUE, 2.0));
+        assert_eq!(
+            c.style.bg,
+            Some(zenthra_core::Background::Solid(Color::RED))
+        );
+        assert_eq!(
+            c.style.border,
+            zenthra_core::Border::Solid(Color::BLUE, 2.0)
+        );
         assert_eq!(c.style.border_width(), 2.0);
         assert_eq!(c.style.border_color(), Some(Color::BLUE));
         assert_eq!(c.style.border_alignment, BorderAlignment::Outside);
@@ -1518,9 +1848,9 @@ mod tests {
         let (cx, cy, cw, ch) = c.style.inner_bounds(100.0, 100.0, 250.0, 150.0);
         // padding: (t: 8, r: 12, b: 16, l: 20), border_width: 2.0
         assert_eq!(cx, 100.0 + 20.0 + 2.0); // 122.0
-        assert_eq!(cy, 100.0 + 8.0 + 2.0);  // 110.0
+        assert_eq!(cy, 100.0 + 8.0 + 2.0); // 110.0
         assert_eq!(cw, 250.0 - 20.0 - 12.0 - 4.0); // 214.0
-        assert_eq!(ch, 150.0 - 8.0 - 16.0 - 4.0);  // 122.0
+        assert_eq!(ch, 150.0 - 8.0 - 16.0 - 4.0); // 122.0
 
         let rect_opt = c.style.build_rect(100.0, 100.0, 250.0, 150.0);
         assert!(rect_opt.is_some());
@@ -1551,10 +1881,14 @@ mod tests {
             .show(|_| {});
 
         assert!(!ui.draws.is_empty());
-        let rect_draw = ui.draws.iter().find_map(|d| match d {
-            DrawCommand::Rect(r) => Some(&r.instance),
-            _ => None,
-        }).expect("Container background RectInstance should be drawn");
+        let rect_draw = ui
+            .draws
+            .iter()
+            .find_map(|d| match d {
+                DrawCommand::Rect(r) => Some(&r.instance),
+                _ => None,
+            })
+            .expect("Container background RectInstance should be drawn");
 
         assert_eq!(rect_draw.size, [200.0, 100.0]);
         assert_eq!(rect_draw.radius, [12.0, 12.0, 12.0, 12.0]);
@@ -1572,23 +1906,327 @@ mod tests {
             .height(50.0)
             .show(|_| {});
 
-        let border_only_draw = ui.draws.iter().find_map(|d| match d {
-            DrawCommand::Rect(r) => Some(&r.instance),
-            _ => None,
-        }).expect("Container with only border should render a RectInstance");
+        let border_only_draw = ui
+            .draws
+            .iter()
+            .find_map(|d| match d {
+                DrawCommand::Rect(r) => Some(&r.instance),
+                _ => None,
+            })
+            .expect("Container with only border should render a RectInstance");
 
         assert_eq!(border_only_draw.color, [0.0, 0.0, 0.0, 0.0]);
         assert_eq!(border_only_draw.border_width, 2.0);
         assert_eq!(border_only_draw.border_color, Color::RED.to_array());
 
         // 5. Container hover(Style::border(Border::None)) correctly sets zero border
-        let c_hover = ui.container()
+        let c_hover = ui
+            .container()
             .border((Color::WHITE, 2.0))
             .hover(crate::macros::Style::border(zenthra_core::Border::None));
 
         assert!(c_hover.hover_state.is_some());
-        assert_eq!(c_hover.hover_state.as_ref().unwrap().style.border, zenthra_core::Border::None);
+        assert_eq!(
+            c_hover.hover_state.as_ref().unwrap().style.border,
+            zenthra_core::Border::None
+        );
+    }
+
+    #[test]
+    fn overlay_scroll_panel_clips_ghost_touches_above_panel() {
+        use zenthra_core::{Id, Rect};
+        let mut scroll_state = HashMap::new();
+        let mut cursor_state = HashMap::new();
+        let mut interaction_state = HashMap::new();
+        let mut layout_cache = HashMap::new();
+        let mut next_layout_cache = HashMap::new();
+        let mut screen_layout_cache = HashMap::new();
+        let mut next_screen_layout_cache = HashMap::new();
+        let widget_window_map = HashMap::new();
+        let mut next_widget_window_map = HashMap::new();
+        let image_sizes = HashMap::new();
+
+        // Simulate scrolled-up item: panel starts at y=300..500, scrolled up by 60dp so item 0
+        // sits at y=240..280 (completely hidden above panel top y=300). Click at y=260 must NOT hit.
+        let mut run_frame = |mouse: (f32, f32),
+                             clicked: bool,
+                             scroll_state: &mut HashMap<Id, (f32, f32)>,
+                             layout_cache: &HashMap<Id, (Rect, u64)>,
+                             next_layout_cache: &mut HashMap<Id, (Rect, u64)>,
+                             screen_layout_cache: &HashMap<Id, Rect>,
+                             next_screen_layout_cache: &mut HashMap<Id, Rect>|
+         -> (bool, bool, Id) {
+            let mut ui = Ui::new(
+                400,
+                600,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                mouse,
+                false,
+                scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                clicked,
+                false,
+                0.0,
+                layout_cache,
+                next_layout_cache,
+                screen_layout_cache,
+                next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
+                &image_sizes,
+            );
+            let scroll_id = ui.id_from("panel_scroll");
+            let mut item0_clicked = false;
+            let mut btn0_clicked = false;
+            ui.overlay(|ui| {
+                ui.container()
+                    .id("panel_overlay")
+                    .overlay()
+                    .pos(0.0, 300.0)
+                    .width(400.0)
+                    .height(200.0)
+                    .clip(true)
+                    .column()
+                    .show(|ui| {
+                        ui.container()
+                            .id("panel_scroll")
+                            .width(400.0)
+                            .height(200.0)
+                            .scroll_y(true)
+                            .column()
+                            .show(|ui| {
+                                for idx in 0..8 {
+                                    let row_resp = ui
+                                        .container()
+                                        .id(("row", idx))
+                                        .interactive(true)
+                                        .width(380.0)
+                                        .height(40.0)
+                                        .row()
+                                        .show(|ui| {
+                                            let btn = ui
+                                                .button("Tap")
+                                                .id(("btn", idx))
+                                                .width(80.0)
+                                                .height(30.0)
+                                                .show();
+                                            if idx == 0 && btn.clicked {
+                                                btn0_clicked = true;
+                                            }
+                                        });
+                                    if idx == 0 && row_resp.clicked {
+                                        item0_clicked = true;
+                                    }
+                                }
+                            });
+                    });
+            });
+            (item0_clicked, btn0_clicked, scroll_id)
+        };
+
+        // Frame 1: populate layout caches, then scroll panel_scroll down by 60dp.
+        let (_, _, scroll_id) = run_frame(
+            (50.0, 260.0),
+            false,
+            &mut scroll_state,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+        );
+        layout_cache = std::mem::take(&mut next_layout_cache);
+        screen_layout_cache = std::mem::take(&mut next_screen_layout_cache);
+        scroll_state.insert(scroll_id, (0.0, 60.0));
+
+        // Frame 2: apply scroll offset so row 0 / btn 0 sit at y=240..280 (above panel y=300).
+        let _ = run_frame(
+            (50.0, 260.0),
+            false,
+            &mut scroll_state,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+        );
+        layout_cache = std::mem::take(&mut next_layout_cache);
+        screen_layout_cache = std::mem::take(&mut next_screen_layout_cache);
+
+        // Frame 3: tap ABOVE the panel at (50, 260) where scrolled row 0 / btn 0 are clipped out.
+        let (row_hit, btn_hit, _) = run_frame(
+            (50.0, 260.0),
+            true,
+            &mut scroll_state,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+        );
+        assert!(
+            !row_hit,
+            "scrolled-off container must not receive ghost clicks above panel"
+        );
+        assert!(
+            !btn_hit,
+            "scrolled-off button must not receive ghost clicks above panel"
+        );
+
+        // Frame 4: tap INSIDE panel on row 2 (visible at y = 300 + 80 - 60 = 320..360 -> hit at y=335).
+        next_layout_cache.clear();
+        next_screen_layout_cache.clear();
+        let (row0_hit_inside, _, _) = run_frame(
+            (50.0, 335.0),
+            true,
+            &mut scroll_state,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+        );
+        assert!(!row0_hit_inside);
+    }
+
+    #[test]
+    fn nested_overlay_modal_inside_clipped_panel_is_not_cut_off_or_blocked() {
+        use zenthra_core::{Id, Rect};
+        let mut scroll_state = HashMap::new();
+        let mut cursor_state = HashMap::new();
+        let mut interaction_state = HashMap::new();
+        let mut layout_cache = HashMap::new();
+        let mut next_layout_cache = HashMap::new();
+        let mut screen_layout_cache = HashMap::new();
+        let mut next_screen_layout_cache = HashMap::new();
+        let widget_window_map = HashMap::new();
+        let mut next_widget_window_map = HashMap::new();
+        let image_sizes = HashMap::new();
+
+        let mut run_frame = |mouse: (f32, f32),
+                             clicked: bool,
+                             scroll_state: &mut HashMap<Id, (f32, f32)>,
+                             layout_cache: &HashMap<Id, (Rect, u64)>,
+                             next_layout_cache: &mut HashMap<Id, (Rect, u64)>,
+                             screen_layout_cache: &HashMap<Id, Rect>,
+                             next_screen_layout_cache: &mut HashMap<Id, Rect>|
+         -> (bool, Vec<DrawCommand>) {
+            let mut ui = Ui::new(
+                400,
+                900,
+                1.0,
+                None,
+                Vec::new(),
+                None,
+                mouse,
+                false,
+                scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                clicked,
+                false,
+                0.0,
+                layout_cache,
+                next_layout_cache,
+                screen_layout_cache,
+                next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
+                &image_sizes,
+            );
+            let mut modal_close_clicked = false;
+            ui.overlay(|ui| {
+                ui.container()
+                    .id("panel_overlay")
+                    .overlay()
+                    .z_index(50.0)
+                    .pos(0.0, 620.0)
+                    .width(400.0)
+                    .height(280.0)
+                    .clip(true)
+                    .column()
+                    .show(|ui| {
+                        ui.container()
+                            .id("panel_scroll")
+                            .width(400.0)
+                            .height(280.0)
+                            .scroll_y(true)
+                            .column()
+                            .show(|ui| {
+                                let mx = 10.0 - ui.offset_x;
+                                let my = 110.0 - ui.offset_y;
+                                ui.overlay(|ui| {
+                                    ui.container()
+                                        .id("floating_modal")
+                                        .overlay()
+                                        .interactive(true)
+                                        .z_index(96.0)
+                                        .pos(mx, my)
+                                        .width(380.0)
+                                        .height(680.0)
+                                        .bg(Color::rgb(0.1, 0.1, 0.14))
+                                        .column()
+                                        .show(|ui| {
+                                            let btn = ui
+                                                .container()
+                                                .id("floating_modal_close")
+                                                .interactive(true)
+                                                .width(40.0)
+                                                .height(30.0)
+                                                .show(|_| {});
+                                            if btn.clicked {
+                                                modal_close_clicked = true;
+                                            }
+                                        });
+                                });
+                            });
+                    });
+            });
+            (modal_close_clicked, ui.overlays)
+        };
+
+        let (_, overlays) = run_frame(
+            (30.0, 125.0),
+            false,
+            &mut scroll_state,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+        );
+        layout_cache = std::mem::take(&mut next_layout_cache);
+        screen_layout_cache = std::mem::take(&mut next_screen_layout_cache);
+
+        // Verify floating_modal RectDraw extends above panel y=620 without being clipped to 620.
+        let modal_rect = overlays
+            .iter()
+            .filter_map(|d| match d {
+                DrawCommand::Rect(r) if (r.instance.size[0] - 380.0).abs() < 0.5 => {
+                    Some(r.instance.clip_rect)
+                }
+                _ => None,
+            })
+            .next()
+            .expect("floating modal rect should be in overlays");
+        assert!(
+            modal_rect[1] < 200.0,
+            "floating modal clip_rect top ({}) should not be cut to panel top 620",
+            modal_rect[1]
+        );
+
+        let (clicked, _) = run_frame(
+            (30.0, 125.0),
+            true,
+            &mut scroll_state,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+        );
+        assert!(clicked, "button in floating modal above panel must remain clickable");
     }
 }
-
-

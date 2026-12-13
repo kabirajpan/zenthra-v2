@@ -35,8 +35,6 @@ pub struct TextOptions {
     pub strikethrough_color: Option<Color>,
 }
 
-
-
 use std::cell::RefCell;
 thread_local! {
     static LAST_APPLIED_OPTIONS: RefCell<TextOptions> = RefCell::new(TextOptions::default());
@@ -74,7 +72,6 @@ impl Default for TextOptions {
         }
     }
 }
-
 
 impl TextOptions {
     pub fn new() -> Self {
@@ -153,18 +150,17 @@ impl TextOptions {
         self
     }
 
-
     pub fn apply(&self, font_system: &mut FontSystem, buffer: &mut Buffer) {
-
         // Save to global state for testing tools
         LAST_APPLIED_OPTIONS.with(|opts| {
             *opts.borrow_mut() = self.clone();
         });
 
         // Set metrics (font size and line height)
-        buffer.set_metrics(
-            Metrics::new(self.font_size, self.font_size * self.line_height),
-        );
+        buffer.set_metrics(Metrics::new(
+            self.font_size,
+            self.font_size * self.line_height,
+        ));
 
         // Set size and wrap mode
         let wrap = match self.wrap {
@@ -302,7 +298,11 @@ pub enum TextWrap {
 
 impl From<bool> for TextWrap {
     fn from(b: bool) -> Self {
-        if b { TextWrap::Word } else { TextWrap::None }
+        if b {
+            TextWrap::Word
+        } else {
+            TextWrap::None
+        }
     }
 }
 

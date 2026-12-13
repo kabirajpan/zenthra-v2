@@ -9,7 +9,7 @@ fn main() {
          }\n\n\
          // Immediate mode UI with zero lag cursor\n\
          let result = calculate_metrics(42);\n\
-         println!(\"Result: {}\", result);\n"
+         println!(\"Result: {}\", result);\n",
     );
 
     let mut notes_content = String::new();

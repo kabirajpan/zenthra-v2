@@ -1,4 +1,7 @@
-fn load_image_or_svg(bytes: &[u8], max_dim: Option<u32>) -> Result<(Vec<u8>, u32, u32), image::ImageError> {
+fn load_image_or_svg(
+    bytes: &[u8],
+    max_dim: Option<u32>,
+) -> Result<(Vec<u8>, u32, u32), image::ImageError> {
     match image::load_from_memory(bytes) {
         Ok(img) => {
             let resized = if let Some(max) = max_dim {
@@ -18,7 +21,7 @@ fn load_image_or_svg(bytes: &[u8], max_dim: Option<u32>) -> Result<(Vec<u8>, u32
                     let size = rtree.size();
                     let mut w = size.width();
                     let mut h = size.height();
-                    
+
                     let target_max = max_dim.unwrap_or(256) as f32;
                     let current_max = w.max(h);
                     if current_max > 0.0 {
@@ -26,10 +29,10 @@ fn load_image_or_svg(bytes: &[u8], max_dim: Option<u32>) -> Result<(Vec<u8>, u32
                         w *= scale;
                         h *= scale;
                     }
-                    
+
                     let w_u32 = w.round() as u32;
                     let h_u32 = h.round() as u32;
-                    
+
                     if w_u32 > 0 && h_u32 > 0 {
                         if let Some(mut pixmap) = resvg::tiny_skia::Pixmap::new(w_u32, h_u32) {
                             let transform = resvg::tiny_skia::Transform::from_scale(

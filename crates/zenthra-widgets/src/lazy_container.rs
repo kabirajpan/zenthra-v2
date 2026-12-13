@@ -1,8 +1,8 @@
-use crate::ui::{Ui, DrawCommand, RectDraw, OverlayRectDraw};
 use crate::container::{Direction, Wrap};
-use zenthra_core::{Id, Color};
-use zenthra_render::RectInstance;
+use crate::ui::{DrawCommand, OverlayRectDraw, RectDraw, Ui};
+use zenthra_core::{Color, Id};
 use zenthra_platform::event::PlatformEvent;
+use zenthra_render::RectInstance;
 
 pub struct LazyContainerBuilder<'u, 'a> {
     ui: &'u mut Ui<'a>,
@@ -109,14 +109,17 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
         let ox = ui.cursor_x;
         let oy = ui.cursor_y;
         let viewport_w = ui.available_width;
-        let viewport_h = (ui.current_viewport.origin.y + ui.current_viewport.size.height - oy).max(0.0);
+        let viewport_h =
+            (ui.current_viewport.origin.y + ui.current_viewport.size.height - oy).max(0.0);
 
         // ── 2. Grid math ──────────────────────────────────────────────────────
         let usable_w = viewport_w - self.padding * 2.0;
 
         // Simulate the container's wrap algorithm exactly so items_per_row matches reality
         let items_per_row = match (self.direction, self.wrap_strategy) {
-            (Direction::Row, Wrap::Wrap) | (Direction::Row, Wrap::WrapReverse) | (Direction::Row, Wrap::Auto) => {
+            (Direction::Row, Wrap::Wrap)
+            | (Direction::Row, Wrap::WrapReverse)
+            | (Direction::Row, Wrap::Auto) => {
                 let mut count = 0usize;
                 let mut current_w = 0.0f32;
                 for _ in 0..self.count.min(1000) {
@@ -134,19 +137,18 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
                 count.max(1)
             }
             (Direction::Row, _) => self.count.max(1), // single horizontal row
-            (Direction::Column, _) => 1,               // single vertical column
+            (Direction::Column, _) => 1,              // single vertical column
             (Direction::Stack, _) => 1,
         };
 
         let row_count = (self.count as f32 / items_per_row as f32).ceil() as usize;
         // Total virtual content height (without padding)
-        let total_content_h = row_count as f32 * self.item_height
-            + row_count.saturating_sub(1) as f32 * self.gap;
+        let total_content_h =
+            row_count as f32 * self.item_height + row_count.saturating_sub(1) as f32 * self.gap;
         let total_scroll_h = total_content_h + self.padding * 2.0;
 
         // ── 3. Scroll state ───────────────────────────────────────────────────
-        let (mut scroll_x, mut scroll_y) =
-            *ui.scroll_state.get(&id).unwrap_or(&(0.0, 0.0));
+        let (mut scroll_x, mut scroll_y) = *ui.scroll_state.get(&id).unwrap_or(&(0.0, 0.0));
 
         let is_hover = ui.mouse_x >= ox
             && ui.mouse_x <= ox + viewport_w
@@ -157,8 +159,13 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
             // Clone events to avoid borrow conflict
             let events: Vec<_> = ui.input_events.iter().cloned().collect();
             for event in &events {
-                if let PlatformEvent::MouseWheel { delta_y, delta_x, .. }
-                | PlatformEvent::TouchScroll { delta_y, delta_x, .. } = event {
+                if let PlatformEvent::MouseWheel {
+                    delta_y, delta_x, ..
+                }
+                | PlatformEvent::TouchScroll {
+                    delta_y, delta_x, ..
+                } = event
+                {
                     let step_y = *delta_y;
                     let step_x = *delta_x;
                     scroll_y -= step_y;
@@ -167,7 +174,6 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
                 }
             }
         }
-
 
         let max_sy = (total_scroll_h - viewport_h).max(0.0);
         scroll_y = scroll_y.clamp(0.0, max_sy);
@@ -181,26 +187,26 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
         let start_row = start_row.saturating_sub(bleed);
         let end_row = ((scroll_y + viewport_h) / row_h).ceil() as usize + bleed;
         let start_idx = (start_row * items_per_row).min(self.count);
-        let end_idx   = (end_row   * items_per_row).min(self.count);
+        let end_idx = (end_row * items_per_row).min(self.count);
 
         let clip = [ox, oy, viewport_w, viewport_h];
 
         // ── 5. Isolate child rendering from parent layout engine ──────────────
         // Save everything the parent cares about
-        let prev_dir        = ui.direction;
-        let prev_line_h     = ui.line_height;
-        let prev_base_x     = ui.base_x;
-        let prev_base_y     = ui.base_y;
-        let prev_max_x      = ui.max_x;
-        let prev_max_y      = ui.max_y;
-        let prev_avail_w    = ui.available_width;
-        let prev_offset_x   = ui.offset_x;
-        let prev_offset_y   = ui.offset_y;
-        let prev_child_sizes   = std::mem::take(&mut ui.child_sizes);
-        let prev_child_ranges  = std::mem::take(&mut ui.child_draw_ranges);
+        let prev_dir = ui.direction;
+        let prev_line_h = ui.line_height;
+        let prev_base_x = ui.base_x;
+        let prev_base_y = ui.base_y;
+        let prev_max_x = ui.max_x;
+        let prev_max_y = ui.max_y;
+        let prev_avail_w = ui.available_width;
+        let prev_offset_x = ui.offset_x;
+        let prev_offset_y = ui.offset_y;
+        let prev_child_sizes = std::mem::take(&mut ui.child_sizes);
+        let prev_child_ranges = std::mem::take(&mut ui.child_draw_ranges);
         let prev_child_origins = std::mem::take(&mut ui.child_origins);
-        let prev_id_ranges     = std::mem::take(&mut ui.id_ranges);
-        let prev_id_log        = std::mem::take(&mut ui.id_log);
+        let prev_id_ranges = std::mem::take(&mut ui.id_ranges);
+        let prev_id_log = std::mem::take(&mut ui.id_log);
         // Swap out the parent draw list; we'll collect children separately
         let parent_draws = std::mem::take(&mut ui.draws);
 
@@ -213,14 +219,14 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
             let item_y = oy + self.padding + row as f32 * row_h - scroll_y;
 
             // Set up the rendering context for this item
-            ui.cursor_x      = item_x;
-            ui.cursor_y      = item_y;
-            ui.base_x        = item_x;
-            ui.base_y        = item_y;
-            ui.direction     = Direction::Column;
-            ui.line_height   = 0.0;
-            ui.max_x         = item_x + self.item_width;
-            ui.max_y         = item_y + self.item_height;
+            ui.cursor_x = item_x;
+            ui.cursor_y = item_y;
+            ui.base_x = item_x;
+            ui.base_y = item_y;
+            ui.direction = Direction::Column;
+            ui.line_height = 0.0;
+            ui.max_x = item_x + self.item_width;
+            ui.max_y = item_y + self.item_height;
             ui.available_width = self.item_width;
 
             let draw_start = ui.draws.len();
@@ -241,22 +247,22 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
         let item_draws = std::mem::replace(&mut ui.draws, parent_draws);
 
         // Restore all parent layout state
-        ui.direction       = prev_dir;
-        ui.line_height     = prev_line_h;
-        ui.base_x          = prev_base_x;
-        ui.base_y          = prev_base_y;
-        ui.max_x           = prev_max_x;
-        ui.max_y           = prev_max_y;
+        ui.direction = prev_dir;
+        ui.line_height = prev_line_h;
+        ui.base_x = prev_base_x;
+        ui.base_y = prev_base_y;
+        ui.max_x = prev_max_x;
+        ui.max_y = prev_max_y;
         ui.available_width = prev_avail_w;
-        ui.offset_x        = prev_offset_x;
-        ui.offset_y        = prev_offset_y;
-        ui.cursor_x        = ox;
-        ui.cursor_y        = oy;
-        ui.child_sizes     = prev_child_sizes;
+        ui.offset_x = prev_offset_x;
+        ui.offset_y = prev_offset_y;
+        ui.cursor_x = ox;
+        ui.cursor_y = oy;
+        ui.child_sizes = prev_child_sizes;
         ui.child_draw_ranges = prev_child_ranges;
-        ui.child_origins   = prev_child_origins;
-        ui.id_ranges       = prev_id_ranges;
-        ui.id_log          = prev_id_log;
+        ui.child_origins = prev_child_origins;
+        ui.id_ranges = prev_id_ranges;
+        ui.id_log = prev_id_log;
 
         // ── 7. Flush draws: background → items → scrollbar ───────────────────
         let draw_start = ui.draws.len(); // for advance()
@@ -265,19 +271,19 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
         if let Some(bg) = self.bg {
             ui.draws.push(DrawCommand::Rect(RectDraw {
                 instance: RectInstance {
-                    pos:          [ox, oy],
-                    size:         [viewport_w, viewport_h],
-                    color:        bg.to_array(),
-                    radius:       [self.radius; 4],
+                    pos: [ox, oy],
+                    size: [viewport_w, viewport_h],
+                    color: bg.to_array(),
+                    radius: [self.radius; 4],
                     border_width: 0.0,
                     border_color: Color::TRANSPARENT.to_array(),
                     shadow_color: Color::TRANSPARENT.to_array(),
-                    shadow_offset:[0.0, 0.0],
-                    shadow_blur:  0.0,
-                    clip_rect:    [-100000.0, -100000.0, 2000000.0, 2000000.0],
-                    grayscale:    0.0,
-                    brightness:   1.0,
-                    opacity:      1.0,
+                    shadow_offset: [0.0, 0.0],
+                    shadow_blur: 0.0,
+                    clip_rect: [-100000.0, -100000.0, 2000000.0, 2000000.0],
+                    grayscale: 0.0,
+                    brightness: 1.0,
+                    opacity: 1.0,
                     ..Default::default()
                 },
             }));
@@ -291,21 +297,24 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
         // Vertical scrollbar (if content overflows)
         if max_sy > 0.0 {
             let bar_thickness = 6.0;
-            let bar_margin    = 2.0;
+            let bar_margin = 2.0;
             let thumb_h = (viewport_h / total_scroll_h * viewport_h).max(20.0);
             let scroll_ratio = scroll_y / max_sy;
             let thumb_y = oy + (viewport_h - thumb_h) * scroll_ratio;
             let thumb_x = ox + viewport_w - bar_thickness - bar_margin;
 
-            let is_thumb_hover = ui.mouse_in_rect(thumb_x - 2.0, thumb_y, bar_thickness + 4.0, thumb_h);
+            let is_thumb_hover =
+                ui.mouse_in_rect(thumb_x - 2.0, thumb_y, bar_thickness + 4.0, thumb_h);
             let color = if is_thumb_hover {
                 Color::rgba(1.0, 1.0, 1.0, 0.6)
             } else {
                 Color::rgba(1.0, 1.0, 1.0, 0.25)
             };
             ui.draws.push(DrawCommand::OverlayRect(OverlayRectDraw {
-                x: thumb_x, y: thumb_y,
-                width: bar_thickness, height: thumb_h,
+                x: thumb_x,
+                y: thumb_y,
+                width: bar_thickness,
+                height: thumb_h,
                 color,
                 clip,
             }));
@@ -319,12 +328,12 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
 /// Apply a clip rect to any draw command.
 fn apply_clip(cmd: &mut DrawCommand, clip: [f32; 4]) {
     match cmd {
-        DrawCommand::Rect(r)          => r.instance.clip_rect = clip,
-        DrawCommand::Text(t)          => t.clip = clip,
-        DrawCommand::OverlayRect(o)   => o.clip = clip,
-        DrawCommand::Image(i)         => i.instance.clip_rect = clip,
-        DrawCommand::BackdropBlur(b)  => b.clip_rect = clip,
+        DrawCommand::Rect(r) => r.instance.clip_rect = clip,
+        DrawCommand::Text(t) => t.clip = clip,
+        DrawCommand::OverlayRect(o) => o.clip = clip,
+        DrawCommand::Image(i) => i.instance.clip_rect = clip,
+        DrawCommand::BackdropBlur(b) => b.clip_rect = clip,
         DrawCommand::CustomPostProcess(b) => b.clip_rect = clip,
-        DrawCommand::CustomRender(c)      => c.clip_rect = clip,
+        DrawCommand::CustomRender(c) => c.clip_rect = clip,
     }
 }

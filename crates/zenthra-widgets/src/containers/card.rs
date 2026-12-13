@@ -1,7 +1,9 @@
 // crates/zenthra-widgets/src/containers/card.rs
 
 use crate::ui::Ui;
-use zenthra_core::{Align, Background, Border, BoxStyle, Color, EdgeInsets, Id, Response, Styleable};
+use zenthra_core::{
+    Align, Background, Border, BoxStyle, Color, EdgeInsets, Id, Response, Styleable,
+};
 
 /// An interactive surface container widget for grouping content with elevation, hover animations, and unified styling.
 /// Fully conforms to Zenthra's single-source BoxStyle architecture via `impl_box_style_methods!`.
@@ -110,9 +112,7 @@ impl<'u, 'a> CardBuilder<'u, 'a> {
     where
         F: FnOnce(&mut Ui),
     {
-        let mut container = self.ui.container()
-            .id(self.id)
-            .style(self.style);
+        let mut container = self.ui.container().id(self.id).style(self.style);
 
         if self.is_row {
             container = container.row();
@@ -156,13 +156,28 @@ mod tests {
         image_sizes: &'a HashMap<zenthra_core::ImageSource, (u32, u32)>,
     ) -> Ui<'a> {
         let mut ui = Ui::new(
-            800, 600, 1.0, None, Vec::new(), None,
-            (0.0, 0.0), false,
-            scroll_state, cursor_state, interaction_state,
-            None, None, false, false, 0.0,
-            layout_cache, next_layout_cache,
-            screen_layout_cache, next_screen_layout_cache,
-            widget_window_map, next_widget_window_map,
+            800,
+            600,
+            1.0,
+            None,
+            Vec::new(),
+            None,
+            (0.0, 0.0),
+            false,
+            scroll_state,
+            cursor_state,
+            interaction_state,
+            None,
+            None,
+            false,
+            false,
+            0.0,
+            layout_cache,
+            next_layout_cache,
+            screen_layout_cache,
+            next_screen_layout_cache,
+            widget_window_map,
+            next_widget_window_map,
             image_sizes,
         );
         ui.mouse_x = 50.0;
@@ -184,14 +199,20 @@ mod tests {
         let image_sizes = HashMap::new();
 
         let mut ui = create_test_ui(
-            &mut scroll_state, &mut cursor_state, &mut interaction_state,
-            &layout_cache, &mut next_layout_cache,
-            &screen_layout_cache, &mut next_screen_layout_cache,
-            &widget_window_map, &mut next_widget_window_map,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &widget_window_map,
+            &mut next_widget_window_map,
             &image_sizes,
         );
 
-        let card = ui.card()
+        let card = ui
+            .card()
             .width(320.0)
             .height(200.0)
             .fill_x()
@@ -217,7 +238,7 @@ mod tests {
 
     #[test]
     fn test_card_sibling_interaction_states() {
-        use crate::macros::{Style, Transform, Cursor, Tooltip, Animation};
+        use crate::macros::{Animation, Cursor, Style, Tooltip, Transform};
 
         let mut scroll_state = HashMap::new();
         let mut cursor_state = HashMap::new();
@@ -231,14 +252,20 @@ mod tests {
         let image_sizes = HashMap::new();
 
         let mut ui = create_test_ui(
-            &mut scroll_state, &mut cursor_state, &mut interaction_state,
-            &layout_cache, &mut next_layout_cache,
-            &screen_layout_cache, &mut next_screen_layout_cache,
-            &widget_window_map, &mut next_widget_window_map,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &widget_window_map,
+            &mut next_widget_window_map,
             &image_sizes,
         );
 
-        let card = ui.card()
+        let card = ui
+            .card()
             .bg(Color::rgb(0.1, 0.1, 0.1))
             .hover([
                 Style::bg(Color::rgb(0.2, 0.2, 0.2)),
