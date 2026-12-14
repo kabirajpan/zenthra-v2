@@ -263,13 +263,28 @@ impl ImagePipeline {
         instance_buffer: &'a wgpu::Buffer,
         instance_count: u32,
     ) {
+        self.draw_slice(
+            pass,
+            texture_bind_group,
+            instance_buffer.slice(..),
+            instance_count,
+        );
+    }
+
+    pub fn draw_slice<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        texture_bind_group: &'a wgpu::BindGroup,
+        instance_slice: wgpu::BufferSlice<'a>,
+        instance_count: u32,
+    ) {
         if instance_count == 0 {
             return;
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.uniform_bg, &[]);
         pass.set_bind_group(1, texture_bind_group, &[]);
-        pass.set_vertex_buffer(0, instance_buffer.slice(..));
+        pass.set_vertex_buffer(0, instance_slice);
         pass.draw(0..6, 0..instance_count);
     }
 }

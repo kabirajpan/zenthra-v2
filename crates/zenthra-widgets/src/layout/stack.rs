@@ -231,6 +231,9 @@ impl<'u, 'a> StackBuilder<'u, 'a> {
         }
 
         self.ui.record_layout(id, Rect::new(ox, oy, w, h));
+        if self.is_overlay {
+            self.ui.mark_occluder(id);
+        }
 
         // Advance parent layout cursor
         let (adv_w, adv_h) = match prev_dir {

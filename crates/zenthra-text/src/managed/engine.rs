@@ -139,6 +139,20 @@ impl Zentype {
         self.renderer.resize(queue, width, height);
     }
 
+    /// Resets per-frame pooled GPU buffers and resets the glyph atlas if needed.
+    pub fn begin_frame(&mut self) {
+        self.renderer.begin_frame();
+    }
+
+    /// Renders all accumulated text instances using pooled GPU vertex buffers.
+    pub fn render_with_queue<'a>(
+        &'a mut self,
+        queue: &wgpu::Queue,
+        rpass: &mut wgpu::RenderPass<'a>,
+    ) {
+        self.renderer.render_with_queue(queue, rpass);
+    }
+
     /// Renders all accumulated text instances to the provided RenderPass.
     pub fn render<'a>(&'a mut self, rpass: &mut wgpu::RenderPass<'a>) {
         self.renderer.render(rpass);

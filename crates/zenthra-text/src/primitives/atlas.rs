@@ -40,4 +40,9 @@ impl GlyphAtlas {
     pub fn clear(&mut self) {
         self.inner.clear();
     }
+
+    /// Clears the atlas if it filled up during an earlier frame.
+    pub fn clear_if_needed(&mut self) {
+        self.inner.clear_if_needed();
+    }
 }

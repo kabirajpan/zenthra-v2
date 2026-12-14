@@ -36,8 +36,9 @@ impl SwashRasterizer {
 impl Rasterizer for SwashRasterizer {
     fn rasterize(&mut self, glyph: &ShapedGlyph) -> Option<RasterizedGlyph> {
         let mut fs = self.font_system.lock().unwrap();
-        // Use the cache to get the pixel data
-        let image = self.cache.get_image(&mut fs, glyph.key).as_ref()?;
+        // Rasterize uncached since GlyphAtlas already caches uploaded glyphs in GPU memory;
+        // retaining every SwashImage in CPU memory would grow unboundedly across long sessions.
+        let image = self.cache.get_image_uncached(&mut fs, glyph.key)?;
 
         let is_color = matches!(image.content, cosmic_text::SwashContent::Color);
 
@@ -46,7 +47,7 @@ impl Rasterizer for SwashRasterizer {
             height: image.placement.height,
             left: image.placement.left,
             top: image.placement.top,
-            data: image.data.clone(),
+            data: image.data,
             is_color,
         })
     }

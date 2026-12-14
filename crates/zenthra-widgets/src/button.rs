@@ -153,12 +153,16 @@ impl<'u, 'a> ButtonBuilder<'u, 'a> {
         let mut text_w = 0.0;
         let mut text_h = 0.0;
         if let Some(fs) = self.ui.font_system.as_ref() {
-            let mut adapter =
-                zenthra_text::prelude::CosmicFontProvider::new_with_system(fs.clone());
             let options =
                 self.text_style
                     .to_options(0.0, 0.0, self.ui.scale_factor, self.ui.font_scale);
-            let buffer = adapter.shape(&self.label, &options);
+            let buffer = zenthra_text::prelude::CosmicFontProvider::shape_cached(
+                fs,
+                &self.label,
+                &options,
+                options.max_width,
+                options.max_height,
+            );
             let (cw, ch) = buffer.content_size();
             text_w = cw;
             text_h = ch;

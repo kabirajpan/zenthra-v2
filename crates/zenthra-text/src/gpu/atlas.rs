@@ -9,6 +9,8 @@ pub struct GlyphAtlas {
     allocator: AtlasAllocator,
     cached: HashMap<CacheKey, crate::types::glyph::AtlasEntry>,
     size: u32,
+    needs_reset: bool,
+    upload_scratch: Vec<u8>,
 }
 
 impl GlyphAtlas {
@@ -45,6 +47,8 @@ impl GlyphAtlas {
             allocator: AtlasAllocator::new(size2(size as i32, size as i32)),
             cached: HashMap::new(),
             size,
+            needs_reset: false,
+            upload_scratch: Vec::new(),
         }
     }
 
@@ -76,10 +80,16 @@ impl GlyphAtlas {
         let alloc_width = width as i32 + (pad * 2);
         let alloc_height = height as i32 + (pad * 2);
 
-        let allocation = self
-            .allocator
-            .allocate(size2(alloc_width, alloc_height))
-            .expect("Atlas out of space");
+        let Some(allocation) = self.allocator.allocate(size2(alloc_width, alloc_height)) else {
+            self.needs_reset = true;
+            return crate::types::glyph::AtlasEntry {
+                uv_pos: [0.0, 0.0],
+                uv_size: [0.0, 0.0],
+                pixel_size: [0.0, 0.0],
+                pixel_offset: [0.0, 0.0],
+                is_color: false,
+            };
+        };
 
         let rect = allocation.rectangle;
 
@@ -87,17 +97,15 @@ impl GlyphAtlas {
         let x = rect.min.x as u32 + pad as u32;
         let y = rect.min.y as u32 + pad as u32;
 
-        let rgba_data = if glyph.is_color {
-            glyph.data.clone()
+        let upload_slice: &[u8] = if glyph.is_color {
+            &glyph.data
         } else {
-            let mut data = Vec::with_capacity(glyph.data.len() * 4);
+            self.upload_scratch.clear();
+            self.upload_scratch.reserve(glyph.data.len() * 4);
             for &alpha in &glyph.data {
-                data.push(255);
-                data.push(255);
-                data.push(255);
-                data.push(alpha);
+                self.upload_scratch.extend_from_slice(&[255, 255, 255, alpha]);
             }
-            data
+            &self.upload_scratch
         };
 
         queue.write_texture(
@@ -107,7 +115,7 @@ impl GlyphAtlas {
                 origin: wgpu::Origin3d { x, y, z: 0 },
                 aspect: wgpu::TextureAspect::All,
             },
-            &rgba_data,
+            upload_slice,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(width * 4),
@@ -139,5 +147,13 @@ impl GlyphAtlas {
     pub fn clear(&mut self) {
         self.allocator.clear();
         self.cached.clear();
+        self.needs_reset = false;
+    }
+
+    /// Resets the atlas at a frame boundary if it ran out of space during a prior frame.
+    pub fn clear_if_needed(&mut self) {
+        if self.needs_reset {
+            self.clear();
+        }
     }
 }

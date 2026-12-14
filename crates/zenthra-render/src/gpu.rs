@@ -106,7 +106,9 @@ impl GpuContext {
             surface_caps.alpha_modes[0]
         };
 
-        let present_mode = if surface_caps
+        let present_mode = if cfg!(target_os = "android") {
+            wgpu::PresentMode::AutoVsync
+        } else if surface_caps
             .present_modes
             .contains(&wgpu::PresentMode::Mailbox)
         {
@@ -123,7 +125,7 @@ impl GpuContext {
             present_mode,
             alpha_mode,
             view_formats: vec![],
-            desired_maximum_frame_latency: 1,
+            desired_maximum_frame_latency: if cfg!(target_os = "android") { 2 } else { 1 },
         };
         surface.configure(&device, &config);
 

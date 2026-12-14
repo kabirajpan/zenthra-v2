@@ -554,8 +554,16 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         }
 
         let draw_start = self.ui.draws.len();
+        let restore_z = self.ui.current_z_index;
+        if let Some(z) = self.z_index {
+            self.ui.current_z_index = z;
+        }
         self.ui
             .record_layout(id, zenthra_core::Rect::new(ox, oy, w, h));
+        if self.is_overlay || self.z_index.is_some_and(|z| z > 0.0) {
+            self.ui.mark_occluder(id);
+        }
+        self.ui.current_z_index = restore_z;
 
         let max_sx = (content_w + padding_left + padding_right - w).max(0.0);
         let max_sy = (content_h + padding_top + padding_bottom - h).max(0.0);
@@ -587,13 +595,13 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
             prev_viewport.contains(zenthra_core::Point::new(self.ui.mouse_x, self.ui.mouse_y))
         };
 
-        let can_interact = self.ui.can_interact(id);
-        let raw_hover = mouse_in_parent
+        let raw_in_rect = mouse_in_parent
             && self
                 .ui
-                .mouse_in_rect(actual_ox, actual_oy, actual_w, actual_h)
-            && !self.ui.is_occluded(id, self.ui.mouse_x, self.ui.mouse_y);
-        let container_hover = raw_hover && can_interact;
+                .mouse_in_rect(actual_ox, actual_oy, actual_w, actual_h);
+        let raw_hover =
+            raw_in_rect && !self.ui.is_occluded(id, self.ui.mouse_x, self.ui.mouse_y);
+        let container_hover = raw_hover && self.ui.can_interact(id);
 
         if container_hover {
             let eff_cursor = self

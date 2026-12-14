@@ -18,6 +18,8 @@ pub struct TextRenderer {
 
     // GPU Resources
     instance_buffer: Option<wgpu::Buffer>,
+    vbuf_pool: Vec<(wgpu::Buffer, u64)>,
+    vbuf_cursor: usize,
     instances: Vec<GlyphInstance>,
     device: Arc<wgpu::Device>,
 
@@ -46,10 +48,18 @@ impl TextRenderer {
             atlas,
             pipeline,
             instance_buffer: None,
+            vbuf_pool: Vec::new(),
+            vbuf_cursor: 0,
             instances: Vec::new(),
             device,
             screen_size,
         }
+    }
+
+    /// Resets per-frame pooled GPU buffers and resets the glyph atlas if it filled up.
+    pub fn begin_frame(&mut self) {
+        self.vbuf_cursor = 0;
+        self.atlas.clear_if_needed();
     }
 
     /// Sets a custom font provider.
@@ -196,54 +206,79 @@ impl TextRenderer {
             .map(|(lx, ly)| [lx + pos[0], ly + pos[1] + y_offset + v_shift])
     }
 
+    /// Submits the accumulated text instances to the provided RenderPass using pooled GPU buffers.
+    pub fn render_with_queue<'a>(
+        &'a mut self,
+        queue: &wgpu::Queue,
+        rpass: &mut wgpu::RenderPass<'a>,
+    ) {
+        if self.instances.is_empty() {
+            return;
+        }
+
+        let bytes: &[u8] = bytemuck::cast_slice(&self.instances);
+        let byte_len = bytes.len() as wgpu::BufferAddress;
+        let needed = byte_len.max(256);
+
+        let slot_idx = self.vbuf_cursor;
+        self.vbuf_cursor += 1;
+        if slot_idx >= self.vbuf_pool.len() {
+            let cap = needed.next_power_of_two();
+            let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Zentype Instance Pooled"),
+                size: cap,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.vbuf_pool.push((buf, cap));
+        } else if self.vbuf_pool[slot_idx].1 < needed {
+            let cap = needed.next_power_of_two();
+            let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Zentype Instance Pooled"),
+                size: cap,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.vbuf_pool[slot_idx] = (buf, cap);
+        }
+
+        let (ref buf, _) = self.vbuf_pool[slot_idx];
+        queue.write_buffer(buf, 0, bytes);
+
+        rpass.set_pipeline(self.pipeline.pipeline());
+        rpass.set_bind_group(0, self.pipeline.atlas_bind_group(), &[]);
+        rpass.set_bind_group(1, self.pipeline.uniform_bind_group(), &[]);
+        rpass.set_vertex_buffer(0, buf.slice(0..byte_len));
+        rpass.draw(0..4, 0..self.instances.len() as u32);
+
+        self.instances.clear();
+    }
+
     /// Submits the accumulated text instances to the provided RenderPass.
     pub fn render<'a>(&'a mut self, rpass: &mut wgpu::RenderPass<'a>) {
         if self.instances.is_empty() {
             return;
         }
 
-        // 1. Update instance buffer if necessary
         let required_size =
             (self.instances.len() * std::mem::size_of::<GlyphInstance>()) as wgpu::BufferAddress;
 
-        // Reallocate if null or too small
-        let recreate = match &self.instance_buffer {
-            Some(buf) => buf.size() < required_size,
-            None => true,
-        };
+        self.instance_buffer = Some(self.device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("Zentype Instance Buffer"),
+                contents: bytemuck::cast_slice(&self.instances),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            },
+        ));
 
-        if recreate {
-            self.instance_buffer = Some(self.device.create_buffer_init(
-                &wgpu::util::BufferInitDescriptor {
-                    label: Some("Zentype Instance Buffer"),
-                    contents: bytemuck::cast_slice(&self.instances),
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                },
-            ));
-        } else if let Some(_buf) = &self.instance_buffer {
-            // In a real high-performance app, we would use a staging buffer or queue.write_buffer
-            // but for Level 2 default, we prioritize simplicity until Phase 10.
-            // Actually, we can't write to a vertex buffer easily without a queue here.
-            // Let's just recreate for now (simple) and optimize in Phase 8.
-            self.instance_buffer = Some(self.device.create_buffer_init(
-                &wgpu::util::BufferInitDescriptor {
-                    label: Some("Zentype Instance Buffer"),
-                    contents: bytemuck::cast_slice(&self.instances),
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                },
-            ));
-        }
-
-        // 2. Perform the draw call
         if let Some(buf) = &self.instance_buffer {
             rpass.set_pipeline(self.pipeline.pipeline());
             rpass.set_bind_group(0, self.pipeline.atlas_bind_group(), &[]);
             rpass.set_bind_group(1, self.pipeline.uniform_bind_group(), &[]);
-            rpass.set_vertex_buffer(0, buf.slice(..));
+            rpass.set_vertex_buffer(0, buf.slice(0..required_size));
             rpass.draw(0..4, 0..self.instances.len() as u32);
         }
 
-        // 3. Clear instances for the next frame
         self.instances.clear();
     }
 

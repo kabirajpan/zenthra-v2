@@ -429,10 +429,7 @@ impl<'u, 'a> TextBuilder<'u, 'a> {
         });
 
         let (w, h, buffer) = if let Some(fs) = self.ui.font_system.as_ref() {
-            let mut adapter = CosmicFontProvider::new_with_system(fs.clone());
-
             let layout_height = self.style.max_height.unwrap_or(20000.0);
-            adapter.set_layout_size(layout_width, layout_height);
 
             let mut shape_opts =
                 self.text_style
@@ -442,7 +439,13 @@ impl<'u, 'a> TextBuilder<'u, 'a> {
             shape_opts.min_width = self.style.min_width;
             shape_opts.clip_rect = self.clip_rect;
 
-            let buffer = adapter.shape(&self.content, &shape_opts);
+            let buffer = CosmicFontProvider::shape_cached(
+                fs,
+                &self.content,
+                &shape_opts,
+                Some(layout_width),
+                Some(layout_height),
+            );
             let (cw, ch) = buffer.size();
 
             // Important: record layout for next frame culling

@@ -1,10 +1,112 @@
 use crate::primitives::shaped_buffer::ShapedBuffer;
 use crate::traits::{FontMetrics, FontProvider};
-use crate::types::options::TextOptions;
+use crate::types::options::{FontStyle, FontWeight, HorizontalAlignment, TextOptions, TextWrap};
 use crate::types::shaped_glyph::ShapedGlyph;
 use cosmic_text::{Buffer, FontSystem, Metrics, Shaping};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+
+#[derive(Hash, PartialEq, Eq, Clone)]
+struct ShapeCacheKey {
+    font_system_ptr: usize,
+    font_db_len: usize,
+    text: String,
+    font_size_bits: u32,
+    line_height_bits: u32,
+    wrap: u8,
+    ellipsis: bool,
+    align: Option<u8>,
+    max_width_bits: Option<u32>,
+    max_height_bits: Option<u32>,
+    scale_factor_bits: u32,
+    font_family: Option<String>,
+    font_weight: u16,
+    font_style: u8,
+}
+
+struct ShapeCacheEntry {
+    last_used: u64,
+    buffer: ShapedBuffer,
+}
+
+struct ThreadShapeCache {
+    map: HashMap<ShapeCacheKey, ShapeCacheEntry>,
+    scratch_buffer: Option<(usize, Buffer)>,
+    tick: u64,
+}
+
+impl ThreadShapeCache {
+    fn new() -> Self {
+        Self {
+            map: HashMap::with_capacity(512),
+            scratch_buffer: None,
+            tick: 0,
+        }
+    }
+}
+
+thread_local! {
+    static SHAPE_CACHE: RefCell<ThreadShapeCache> = RefCell::new(ThreadShapeCache::new());
+}
+
+fn weight_to_u16(w: FontWeight) -> u16 {
+    match w {
+        FontWeight::Thin => 100,
+        FontWeight::ExtraLight => 200,
+        FontWeight::Light => 300,
+        FontWeight::Regular => 400,
+        FontWeight::Medium => 500,
+        FontWeight::SemiBold => 600,
+        FontWeight::Bold => 700,
+        FontWeight::ExtraBold => 800,
+        FontWeight::Black => 900,
+        FontWeight::Custom(v) => v,
+    }
+}
+
+fn build_shape_key(
+    font_system_ptr: usize,
+    font_db_len: usize,
+    text: &str,
+    options: &TextOptions,
+    layout_width: Option<f32>,
+    layout_height: Option<f32>,
+) -> ShapeCacheKey {
+    let wrap = match options.wrap {
+        TextWrap::Word => 0,
+        TextWrap::Character => 1,
+        TextWrap::None => 2,
+    };
+    let align = options.align.map(|a| match a {
+        HorizontalAlignment::Left => 0,
+        HorizontalAlignment::Center => 1,
+        HorizontalAlignment::Right => 2,
+        HorizontalAlignment::Justified => 3,
+    });
+    let font_style = match options.font_style {
+        FontStyle::Normal => 0,
+        FontStyle::Italic => 1,
+        FontStyle::Oblique => 2,
+    };
+    ShapeCacheKey {
+        font_system_ptr,
+        font_db_len,
+        text: text.to_string(),
+        font_size_bits: options.font_size.to_bits(),
+        line_height_bits: options.line_height.to_bits(),
+        wrap,
+        ellipsis: options.ellipsis,
+        align,
+        max_width_bits: options.max_width.or(layout_width).map(f32::to_bits),
+        max_height_bits: options.max_height.or(layout_height).map(f32::to_bits),
+        scale_factor_bits: options.scale_factor.to_bits(),
+        font_family: options.font_family.clone(),
+        font_weight: weight_to_u16(options.font_weight),
+        font_style,
+    }
+}
 
 struct ZenthraFallback;
 
@@ -78,200 +180,64 @@ impl CosmicFontProvider {
         self.buffer.set_size(Some(width), Some(height));
     }
 
+    /// Shapes text using a bounded thread-local cache and a reusable `cosmic_text::Buffer`,
+    /// avoiding repeated `Buffer::new` allocations, double shaping across layout/render passes,
+    /// and unbounded `FontSystem::shape_run_cache` growth.
+    pub fn shape_cached(
+        font_system: &Arc<Mutex<FontSystem>>,
+        text: &str,
+        options: &TextOptions,
+        layout_width: Option<f32>,
+        layout_height: Option<f32>,
+    ) -> ShapedBuffer {
+        let ptr = Arc::as_ptr(font_system) as usize;
+        let mut fs = font_system.lock().unwrap();
+        let db_len = fs.db().len();
+        let key = build_shape_key(ptr, db_len, text, options, layout_width, layout_height);
+
+        SHAPE_CACHE.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            cache.tick = cache.tick.wrapping_add(1);
+            let tick = cache.tick;
+            if let Some(entry) = cache.map.get_mut(&key) {
+                entry.last_used = tick;
+                return entry.buffer.clone();
+            }
+
+            // Cache miss: shape using a reusable scratch Buffer for this FontSystem.
+            let need_new = cache
+                .scratch_buffer
+                .as_ref()
+                .is_none_or(|(buf_ptr, _)| *buf_ptr != ptr);
+            if need_new {
+                let buf = Buffer::new(&mut fs, Metrics::new(16.0, 20.0));
+                cache.scratch_buffer = Some((ptr, buf));
+            }
+            let (_, ref mut buf) = cache.scratch_buffer.as_mut().unwrap();
+            buf.set_size(layout_width, layout_height);
+            let shaped = shape_with_buffer(&mut fs, buf, text, options);
+
+            if cache.map.len() >= 2048 {
+                let cutoff = tick.saturating_sub(512);
+                cache.map.retain(|_, entry| entry.last_used >= cutoff);
+                if cache.map.len() >= 1792 {
+                    cache.map.clear();
+                }
+            }
+            cache.map.insert(
+                key,
+                ShapeCacheEntry {
+                    last_used: tick,
+                    buffer: shaped.clone(),
+                },
+            );
+            shaped
+        })
+    }
+
     pub fn shape(&mut self, text: &str, options: &TextOptions) -> ShapedBuffer {
-        let mut fs = self.font_system.lock().unwrap();
-
-        // Apply metrics and wrap mode from options
-        let font_size = options.font_size;
-        let line_height = if options.line_height > 3.0 {
-            options.line_height
-        } else {
-            font_size * options.line_height
-        };
-        self.buffer
-            .set_metrics(Metrics::new(font_size, line_height));
-
-        let wrap = match options.wrap {
-            crate::types::options::TextWrap::Word => cosmic_text::Wrap::WordOrGlyph,
-            crate::types::options::TextWrap::Character => cosmic_text::Wrap::Glyph,
-            crate::types::options::TextWrap::None => cosmic_text::Wrap::None,
-        };
-        self.buffer.set_wrap(wrap);
-
-        // If max_width is specified in options, override current buffer width
-        if let Some(mw) = options.max_width {
-            let current_h = self.buffer.size().1.unwrap_or(10000.0);
-            self.buffer.set_size(Some(mw), Some(current_h));
-        }
-
-        let mut final_text = text.to_string();
-        if options.ellipsis
-            && options.max_width.is_some()
-            && options.wrap == crate::types::options::TextWrap::None
-        {
-            let max_w = options.max_width.unwrap();
-            self.buffer
-                .set_text(text, &options.as_attrs(), Shaping::Advanced, None);
-            self.buffer.shape_until_scroll(&mut fs, false);
-            let mut original_w = 0.0f32;
-            for run in self.buffer.layout_runs() {
-                for glyph in run.glyphs.iter() {
-                    original_w = original_w.max(glyph.x + glyph.w);
-                }
-            }
-            if original_w > max_w {
-                let chars: Vec<char> = text.chars().collect();
-                let mut low = 0;
-                let mut high = chars.len();
-                let mut best_fit = String::new();
-                while low <= high {
-                    let mid = (low + high) / 2;
-                    let test_str = format!("{}...", &chars[0..mid].iter().collect::<String>());
-                    self.buffer
-                        .set_text(&test_str, &options.as_attrs(), Shaping::Advanced, None);
-                    self.buffer.shape_until_scroll(&mut fs, false);
-                    let mut test_w = 0.0f32;
-                    for run in self.buffer.layout_runs() {
-                        for glyph in run.glyphs.iter() {
-                            test_w = test_w.max(glyph.x + glyph.w);
-                        }
-                    }
-                    if test_w <= max_w {
-                        best_fit = test_str;
-                        low = mid + 1;
-                    } else {
-                        if mid == 0 {
-                            break;
-                        }
-                        high = mid - 1;
-                    }
-                }
-                final_text = if best_fit.is_empty() {
-                    "...".to_string()
-                } else {
-                    best_fit
-                };
-            }
-        }
-
-        self.buffer
-            .set_text(&final_text, &options.as_attrs(), Shaping::Advanced, None);
-
-        // Apply alignment before final layout
-        if let Some(alignment) = options.align {
-            let align = match alignment {
-                crate::types::options::HorizontalAlignment::Left => cosmic_text::Align::Left,
-                crate::types::options::HorizontalAlignment::Center => cosmic_text::Align::Center,
-                crate::types::options::HorizontalAlignment::Right => cosmic_text::Align::Right,
-                crate::types::options::HorizontalAlignment::Justified => {
-                    cosmic_text::Align::Justified
-                }
-            };
-            for line in self.buffer.lines.iter_mut() {
-                line.set_align(Some(align));
-            }
-        }
-
-        self.buffer.shape_until_scroll(&mut fs, false);
-
-        let metrics = self.buffer.metrics();
-
-        // Use the natural baseline of the first run as our anchor.
-        // This keeps single-line Inputs "perfect".
-        let mut anchor_y = metrics.font_size as f32;
-        if let Some(first_run) = self.buffer.layout_runs().next() {
-            anchor_y = first_run.line_y - (first_run.line_i as f32 * metrics.line_height as f32);
-        }
-
-        let mut paragraph_offsets = Vec::new();
-        let mut current_offset = 0;
-        for line in &self.buffer.lines {
-            paragraph_offsets.push(current_offset);
-            current_offset += line.text().len() + 1;
-        }
-
-        let mut shaped_glyphs = Vec::new();
-        let mut lines = Vec::new();
-        let mut max_width: f32 = 0.0;
-        let mut next_paragraph_i = 0;
-        let mut visual_line_i = 0;
-
-        for run in self.buffer.layout_runs() {
-            // Fill gaps for empty paragraphs BEFORE the current run's paragraph
-            while next_paragraph_i < run.line_i {
-                let start_cluster = paragraph_offsets
-                    .get(next_paragraph_i)
-                    .cloned()
-                    .unwrap_or(0);
-                let grid_y = anchor_y + (visual_line_i as f32 * metrics.line_height as f32);
-
-                lines.push(crate::types::line::LineInfo {
-                    x: 0.0,
-                    y: grid_y,
-                    width: 0.0,
-                    start_cluster,
-                });
-                next_paragraph_i += 1;
-                visual_line_i += 1;
-            }
-
-            // Real visual line (could be the start of a paragraph or a wrapped segment)
-            let paragraph_offset = paragraph_offsets.get(run.line_i).cloned().unwrap_or(0);
-            let start_cluster = paragraph_offset + run.glyphs.first().map(|g| g.start).unwrap_or(0);
-            let grid_y = anchor_y + (visual_line_i as f32 * metrics.line_height as f32);
-
-            lines.push(crate::types::line::LineInfo {
-                x: 0.0,
-                y: grid_y,
-                width: run.line_w,
-                start_cluster,
-            });
-
-            let sf = if options.scale_factor > 0.0 {
-                options.scale_factor
-            } else {
-                1.0
-            };
-            for glyph in run.glyphs {
-                max_width = max_width.max(glyph.x + glyph.w);
-                let physical = glyph.physical((0.0, 0.0), sf);
-                shaped_glyphs.push(ShapedGlyph {
-                    key: physical.cache_key,
-                    cluster: paragraph_offset + glyph.start,
-                    x: glyph.x,
-                    // Force the glyph to sit on our absolute grid baseline
-                    y: grid_y + glyph.y,
-                    width: glyph.w,
-                    height: 0.0,
-                    physical_x: physical.x,
-                });
-            }
-
-            visual_line_i += 1;
-            if next_paragraph_i <= run.line_i {
-                next_paragraph_i = run.line_i + 1;
-            }
-        }
-
-        // Fill trailing gaps (Empty lines at the end)
-        while next_paragraph_i < self.buffer.lines.len() {
-            let grid_y = anchor_y + (visual_line_i as f32 * metrics.line_height as f32);
-            let start_cluster = paragraph_offsets
-                .get(next_paragraph_i)
-                .cloned()
-                .unwrap_or(0);
-            lines.push(crate::types::line::LineInfo {
-                x: 0.0,
-                y: grid_y,
-                width: 0.0,
-                start_cluster,
-            });
-            next_paragraph_i += 1;
-            visual_line_i += 1;
-        }
-
-        let max_height = lines.len() as f32 * metrics.line_height as f32;
-        ShapedBuffer::new(shaped_glyphs, lines, max_width, max_height)
+        let (lw, lh) = self.buffer.size();
+        Self::shape_cached(&self.font_system, text, options, lw, lh)
     }
 
     pub fn load_font(&mut self, data: Vec<u8>) {
@@ -289,6 +255,199 @@ impl CosmicFontProvider {
             .db_mut()
             .load_font_file(path)
     }
+}
+
+fn shape_with_buffer(
+    fs: &mut FontSystem,
+    buffer: &mut Buffer,
+    text: &str,
+    options: &TextOptions,
+) -> ShapedBuffer {
+    // Apply metrics and wrap mode from options
+    let font_size = options.font_size;
+    let line_height = if options.line_height > 3.0 {
+        options.line_height
+    } else {
+        font_size * options.line_height
+    };
+    buffer.set_metrics(Metrics::new(font_size, line_height));
+
+    let wrap = match options.wrap {
+        TextWrap::Word => cosmic_text::Wrap::WordOrGlyph,
+        TextWrap::Character => cosmic_text::Wrap::Glyph,
+        TextWrap::None => cosmic_text::Wrap::None,
+    };
+    buffer.set_wrap(wrap);
+
+    // If max_width is specified in options, override current buffer width
+    if let Some(mw) = options.max_width {
+        let current_h = buffer.size().1.unwrap_or(10000.0);
+        buffer.set_size(Some(mw), Some(current_h));
+    }
+
+    let mut final_text = text.to_string();
+    if options.ellipsis
+        && options.max_width.is_some()
+        && options.wrap == TextWrap::None
+    {
+        let max_w = options.max_width.unwrap();
+        buffer.set_text(text, &options.as_attrs(), Shaping::Advanced, None);
+        buffer.shape_until_scroll(fs, false);
+        let mut original_w = 0.0f32;
+        for run in buffer.layout_runs() {
+            for glyph in run.glyphs.iter() {
+                original_w = original_w.max(glyph.x + glyph.w);
+            }
+        }
+        if original_w > max_w {
+            let chars: Vec<char> = text.chars().collect();
+            let mut low = 0;
+            let mut high = chars.len();
+            let mut best_fit = String::new();
+            while low <= high {
+                let mid = (low + high) / 2;
+                let test_str = format!("{}...", &chars[0..mid].iter().collect::<String>());
+                buffer.set_text(&test_str, &options.as_attrs(), Shaping::Advanced, None);
+                buffer.shape_until_scroll(fs, false);
+                let mut test_w = 0.0f32;
+                for run in buffer.layout_runs() {
+                    for glyph in run.glyphs.iter() {
+                        test_w = test_w.max(glyph.x + glyph.w);
+                    }
+                }
+                if test_w <= max_w {
+                    best_fit = test_str;
+                    low = mid + 1;
+                } else {
+                    if mid == 0 {
+                        break;
+                    }
+                    high = mid - 1;
+                }
+            }
+            final_text = if best_fit.is_empty() {
+                "...".to_string()
+            } else {
+                best_fit
+            };
+        }
+    }
+
+    buffer.set_text(&final_text, &options.as_attrs(), Shaping::Advanced, None);
+
+    // Apply alignment before final layout
+    if let Some(alignment) = options.align {
+        let align = match alignment {
+            HorizontalAlignment::Left => cosmic_text::Align::Left,
+            HorizontalAlignment::Center => cosmic_text::Align::Center,
+            HorizontalAlignment::Right => cosmic_text::Align::Right,
+            HorizontalAlignment::Justified => cosmic_text::Align::Justified,
+        };
+        for line in buffer.lines.iter_mut() {
+            line.set_align(Some(align));
+        }
+    }
+
+    buffer.shape_until_scroll(fs, false);
+
+    let metrics = buffer.metrics();
+
+    // Use the natural baseline of the first run as our anchor.
+    // This keeps single-line Inputs "perfect".
+    let mut anchor_y = metrics.font_size;
+    if let Some(first_run) = buffer.layout_runs().next() {
+        anchor_y = first_run.line_y - (first_run.line_i as f32 * metrics.line_height);
+    }
+
+    let mut paragraph_offsets = Vec::new();
+    let mut current_offset = 0;
+    for line in &buffer.lines {
+        paragraph_offsets.push(current_offset);
+        current_offset += line.text().len() + 1;
+    }
+
+    let mut shaped_glyphs = Vec::new();
+    let mut lines = Vec::new();
+    let mut max_width: f32 = 0.0;
+    let mut next_paragraph_i = 0;
+    let mut visual_line_i = 0;
+
+    for run in buffer.layout_runs() {
+        // Fill gaps for empty paragraphs BEFORE the current run's paragraph
+        while next_paragraph_i < run.line_i {
+            let start_cluster = paragraph_offsets
+                .get(next_paragraph_i)
+                .cloned()
+                .unwrap_or(0);
+            let grid_y = anchor_y + (visual_line_i as f32 * metrics.line_height);
+
+            lines.push(crate::types::line::LineInfo {
+                x: 0.0,
+                y: grid_y,
+                width: 0.0,
+                start_cluster,
+            });
+            next_paragraph_i += 1;
+            visual_line_i += 1;
+        }
+
+        // Real visual line (could be the start of a paragraph or a wrapped segment)
+        let paragraph_offset = paragraph_offsets.get(run.line_i).cloned().unwrap_or(0);
+        let start_cluster = paragraph_offset + run.glyphs.first().map(|g| g.start).unwrap_or(0);
+        let grid_y = anchor_y + (visual_line_i as f32 * metrics.line_height);
+
+        lines.push(crate::types::line::LineInfo {
+            x: 0.0,
+            y: grid_y,
+            width: run.line_w,
+            start_cluster,
+        });
+
+        let sf = if options.scale_factor > 0.0 {
+            options.scale_factor
+        } else {
+            1.0
+        };
+        for glyph in run.glyphs {
+            max_width = max_width.max(glyph.x + glyph.w);
+            let physical = glyph.physical((0.0, 0.0), sf);
+            shaped_glyphs.push(ShapedGlyph {
+                key: physical.cache_key,
+                cluster: paragraph_offset + glyph.start,
+                x: glyph.x,
+                // Force the glyph to sit on our absolute grid baseline
+                y: grid_y + glyph.y,
+                width: glyph.w,
+                height: 0.0,
+                physical_x: physical.x,
+            });
+        }
+
+        visual_line_i += 1;
+        if next_paragraph_i <= run.line_i {
+            next_paragraph_i = run.line_i + 1;
+        }
+    }
+
+    // Fill trailing gaps (Empty lines at the end)
+    while next_paragraph_i < buffer.lines.len() {
+        let grid_y = anchor_y + (visual_line_i as f32 * metrics.line_height);
+        let start_cluster = paragraph_offsets
+            .get(next_paragraph_i)
+            .cloned()
+            .unwrap_or(0);
+        lines.push(crate::types::line::LineInfo {
+            x: 0.0,
+            y: grid_y,
+            width: 0.0,
+            start_cluster,
+        });
+        next_paragraph_i += 1;
+        visual_line_i += 1;
+    }
+
+    let max_height = lines.len() as f32 * metrics.line_height;
+    ShapedBuffer::new(shaped_glyphs, lines, max_width, max_height)
 }
 
 impl FontProvider for CosmicFontProvider {
@@ -363,5 +522,25 @@ mod tests {
         assert_eq!(buffer.lines().len(), 1);
         assert!(buffer.size().0 <= 250.0);
         assert!(buffer.glyphs().len() > 10);
+    }
+
+    #[test]
+    fn test_shape_cached_reuses_and_bounds_cache() {
+        let font_system = Arc::new(Mutex::new(FontSystem::new()));
+        let opts = TextOptions::default();
+
+        let first = CosmicFontProvider::shape_cached(&font_system, "Cache Hit Test", &opts, Some(300.0), Some(100.0));
+        let second = CosmicFontProvider::shape_cached(&font_system, "Cache Hit Test", &opts, Some(300.0), Some(100.0));
+        assert_eq!(first.size(), second.size());
+        assert_eq!(first.glyphs().len(), second.glyphs().len());
+
+        // Exceed cache capacity (2048) to ensure eviction keeps it bounded without panicking
+        for i in 0..2200 {
+            let s = format!("Val {i}");
+            let _ = CosmicFontProvider::shape_cached(&font_system, &s, &opts, Some(200.0), Some(40.0));
+        }
+        SHAPE_CACHE.with(|cell| {
+            assert!(cell.borrow().map.len() <= 2048);
+        });
     }
 }

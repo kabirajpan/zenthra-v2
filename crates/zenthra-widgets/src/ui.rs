@@ -168,8 +168,15 @@ pub struct Ui<'a> {
     pub window_actions: Vec<zenthra_platform::app::WindowAction>,
     pub active_overlay_stack: Vec<Id>,
     pub active_overlays: Vec<Id>,
+    pub prev_occlusion_ids: Vec<Id>,
+    pub has_prev_occlusion_ids: bool,
+    pub next_occlusion_ids: Vec<Id>,
+    pub next_occlusion_set: std::collections::HashSet<Id>,
+    pub semantic_node_indices: std::collections::HashMap<Id, usize>,
     pub font_scale: f32,
     pub modal_active: bool,
+    pub prev_modal_active: bool,
+    pub has_prev_modal_flag: bool,
     pub modal_window_id: Option<Id>,
     pub resize_active: bool,
     pub back_pressed: bool,
@@ -412,8 +419,15 @@ impl<'a> Ui<'a> {
             window_actions: Vec::new(),
             active_overlay_stack: Vec::new(),
             active_overlays: Vec::new(),
+            prev_occlusion_ids: Vec::new(),
+            has_prev_occlusion_ids: false,
+            next_occlusion_ids: Vec::new(),
+            next_occlusion_set: std::collections::HashSet::new(),
+            semantic_node_indices: std::collections::HashMap::new(),
             font_scale: 1.0,
             modal_active: false,
+            prev_modal_active: false,
+            has_prev_modal_flag: false,
             modal_window_id: None,
             resize_active: false,
             back_pressed,
@@ -434,6 +448,25 @@ impl<'a> Ui<'a> {
     pub fn with_active_overlays(mut self, overlays: Vec<Id>) -> Self {
         self.active_overlays = overlays;
         self
+    }
+
+    pub fn with_prev_occlusion_ids(mut self, ids: Vec<Id>) -> Self {
+        self.prev_occlusion_ids = ids;
+        self.has_prev_occlusion_ids = true;
+        self
+    }
+
+    pub fn with_prev_modal_active(mut self, active: bool) -> Self {
+        self.prev_modal_active = active;
+        self.has_prev_modal_flag = true;
+        self
+    }
+
+    #[inline]
+    pub fn mark_occluder(&mut self, id: Id) {
+        if self.next_occlusion_set.insert(id) {
+            self.next_occlusion_ids.push(id);
+        }
     }
 
     pub fn request_redraw_at(&mut self, instant: std::time::Instant) {
@@ -562,8 +595,18 @@ impl<'a> Ui<'a> {
         if self.current_z_index > 0.0 {
             self.interaction_state
                 .insert(z_key(id), self.current_z_index);
+            self.mark_occluder(id);
         } else {
             self.interaction_state.remove(&z_key(id));
+            if !self.active_overlay_stack.is_empty()
+                || self.active_overlays.contains(&id)
+                || self
+                    .interaction_state
+                    .get(&overlay_key(id))
+                    .is_some_and(|&v| v > 0.5)
+            {
+                self.mark_occluder(id);
+            }
         }
         self.id_log.push(id);
     }
@@ -661,10 +704,12 @@ impl<'a> Ui<'a> {
     }
 
     /// Checks if any modal dialog or window is currently active.
-    /// Checks if any modal dialog or window is currently active.
     pub fn has_active_modal(&self) -> bool {
         if self.modal_active {
             return true;
+        }
+        if self.has_prev_modal_flag {
+            return self.prev_modal_active;
         }
         for (&key, &val) in self.interaction_state.iter() {
             if (key.raw() & 0xFF) == 5 && val > 0.5 {
@@ -845,20 +890,35 @@ impl<'a> Ui<'a> {
             false
         };
 
-        // Check against current frame's layouts
-        for (&other_id, other_rect) in self.next_screen_layout_cache.iter() {
-            if check_occlusion(other_id, other_rect) {
-                return true;
+        // Check against current frame's elevated/overlay layouts
+        for &other_id in &self.next_occlusion_ids {
+            if let Some(other_rect) = self.next_screen_layout_cache.get(&other_id) {
+                if check_occlusion(other_id, other_rect) {
+                    return true;
+                }
             }
         }
 
-        // Check against previous frame's layouts (for widgets not yet rendered this frame)
-        for (&other_id, other_rect) in self.screen_layout_cache.iter() {
-            if self.next_screen_layout_cache.contains_key(&other_id) {
-                continue;
+        // Check against previous frame's elevated/overlay layouts (for overlays rendered later in this frame)
+        if self.has_prev_occlusion_ids {
+            for &other_id in &self.prev_occlusion_ids {
+                if self.next_screen_layout_cache.contains_key(&other_id) {
+                    continue;
+                }
+                if let Some(other_rect) = self.screen_layout_cache.get(&other_id) {
+                    if check_occlusion(other_id, other_rect) {
+                        return true;
+                    }
+                }
             }
-            if check_occlusion(other_id, other_rect) {
-                return true;
+        } else {
+            for (&other_id, other_rect) in self.screen_layout_cache.iter() {
+                if self.next_screen_layout_cache.contains_key(&other_id) {
+                    continue;
+                }
+                if check_occlusion(other_id, other_rect) {
+                    return true;
+                }
             }
         }
 
@@ -870,11 +930,14 @@ impl<'a> Ui<'a> {
         if self.modal_active || self.has_active_modal() {
             return true;
         }
-        for (&oid, rect) in self
-            .screen_layout_cache
-            .iter()
-            .chain(self.next_screen_layout_cache.iter())
-        {
+        let check_point = |oid: Id, rect: &Rect| -> bool {
+            if x < rect.origin.x
+                || x > rect.origin.x + rect.size.width
+                || y < rect.origin.y
+                || y > rect.origin.y + rect.size.height
+            {
+                return false;
+            }
             let win_id = self
                 .widget_window_map
                 .get(&oid)
@@ -887,7 +950,7 @@ impl<'a> Ui<'a> {
                 .or_else(|| self.interaction_state.get(&z_key(win_id)))
                 .copied()
                 .unwrap_or(0.0);
-            let is_ov = self.active_overlays.contains(&oid)
+            self.active_overlays.contains(&oid)
                 || self.active_overlays.contains(&win_id)
                 || self
                     .interaction_state
@@ -899,14 +962,34 @@ impl<'a> Ui<'a> {
                     .get(&overlay_key(win_id))
                     .map(|&v| v > 0.5)
                     .unwrap_or(false)
-                || z >= 10.0;
-            if is_ov
-                && x >= rect.origin.x
-                && x <= rect.origin.x + rect.size.width
-                && y >= rect.origin.y
-                && y <= rect.origin.y + rect.size.height
-            {
-                return true;
+                || z >= 10.0
+        };
+        for &oid in &self.next_occlusion_ids {
+            if let Some(rect) = self.next_screen_layout_cache.get(&oid) {
+                if check_point(oid, rect) {
+                    return true;
+                }
+            }
+        }
+        if self.has_prev_occlusion_ids {
+            for &oid in &self.prev_occlusion_ids {
+                if self.next_screen_layout_cache.contains_key(&oid) {
+                    continue;
+                }
+                if let Some(rect) = self.screen_layout_cache.get(&oid) {
+                    if check_point(oid, rect) {
+                        return true;
+                    }
+                }
+            }
+        } else {
+            for (&oid, rect) in self.screen_layout_cache.iter() {
+                if self.next_screen_layout_cache.contains_key(&oid) {
+                    continue;
+                }
+                if check_point(oid, rect) {
+                    return true;
+                }
             }
         }
         false
@@ -1049,7 +1132,10 @@ impl<'a> Ui<'a> {
                 return false;
             }
         }
-        if !self.can_interact(id) {
+        if !self
+            .current_viewport
+            .contains(zenthra_core::Point::new(self.mouse_x, self.mouse_y))
+        {
             return false;
         }
 
@@ -1072,10 +1158,10 @@ impl<'a> Ui<'a> {
         } else {
             false
         };
-        let mouse_in_viewport = self
-            .current_viewport
-            .contains(zenthra_core::Point::new(self.mouse_x, self.mouse_y));
-        is_in && mouse_in_viewport && !self.is_occluded(id, self.mouse_x, self.mouse_y)
+        if !is_in {
+            return false;
+        }
+        self.can_interact(id) && !self.is_occluded(id, self.mouse_x, self.mouse_y)
     }
 
     /// Hit-tests a widget with a minimum interactive touch target (e.g., 44dp or 48dp on mobile).
@@ -1100,7 +1186,10 @@ impl<'a> Ui<'a> {
                 return false;
             }
         }
-        if !self.can_interact(id) {
+        if !self
+            .current_viewport
+            .contains(zenthra_core::Point::new(self.mouse_x, self.mouse_y))
+        {
             return false;
         }
 
@@ -1132,10 +1221,10 @@ impl<'a> Ui<'a> {
         } else {
             false
         };
-        let mouse_in_viewport = self
-            .current_viewport
-            .contains(zenthra_core::Point::new(self.mouse_x, self.mouse_y));
-        is_in && mouse_in_viewport && !self.is_occluded(id, self.mouse_x, self.mouse_y)
+        if !is_in {
+            return false;
+        }
+        self.can_interact(id) && !self.is_occluded(id, self.mouse_x, self.mouse_y)
     }
 
     /// Returns true if the pointer is within a rect expanded to at least `min_size` along each axis.
@@ -1507,10 +1596,12 @@ impl<'a> Ui<'a> {
     pub fn register_semantic(&mut self, node: zenthra_core::SemanticNode) {
         // If we are inside a container, add this node as a child of the current parent
         if let Some(parent_id) = self.semantic_stack.last() {
-            if let Some(parent) = self.semantic_nodes.iter_mut().find(|n| n.id == *parent_id) {
-                parent.children.push(node.id);
+            if let Some(&parent_idx) = self.semantic_node_indices.get(parent_id) {
+                self.semantic_nodes[parent_idx].children.push(node.id);
             }
         }
+        let idx = self.semantic_nodes.len();
+        self.semantic_node_indices.insert(node.id, idx);
         self.semantic_nodes.push(node);
     }
 
@@ -2840,6 +2931,98 @@ mod tests {
             clicked_m5,
             Some(5),
             "Model 5 (bottom of popover) must be clickable!"
+        );
+    }
+
+    #[test]
+    fn test_fast_occlusion_ids_blocks_underneath_overlay_and_z_index() {
+        let mut scroll_state = HashMap::new();
+        let mut cursor_state = HashMap::new();
+        let mut interaction_state = HashMap::new();
+        let mut layout_cache = HashMap::new();
+        let mut screen_layout_cache = HashMap::new();
+        let mut widget_window_map = HashMap::new();
+        let image_sizes = HashMap::new();
+        let mut prev_occlusion_ids = Vec::new();
+        let mut prev_modal_active = false;
+        let mut under_clicked = 0usize;
+        let mut over_clicked = 0usize;
+
+        for frame_idx in 0..2 {
+            let mut next_layout_cache = HashMap::new();
+            let mut next_screen_layout_cache = HashMap::new();
+            let mut next_widget_window_map = HashMap::new();
+            let click_now = frame_idx == 1;
+            {
+                let mut ui = Ui::new(
+                    800,
+                    600,
+                    1.0,
+                    None,
+                    Vec::new(),
+                    None,
+                    (60.0, 60.0),
+                    click_now,
+                    &mut scroll_state,
+                    &mut cursor_state,
+                    &mut interaction_state,
+                    None,
+                    None,
+                    click_now,
+                    false,
+                    0.0,
+                    &layout_cache,
+                    &mut next_layout_cache,
+                    &screen_layout_cache,
+                    &mut next_screen_layout_cache,
+                    &widget_window_map,
+                    &mut next_widget_window_map,
+                    &image_sizes,
+                )
+                .with_prev_occlusion_ids(prev_occlusion_ids.clone())
+                .with_prev_modal_active(prev_modal_active);
+
+                let under_resp = ui
+                    .container()
+                    .id("under_btn")
+                    .pos(20.0, 20.0)
+                    .width(200.0)
+                    .height(200.0)
+                    .interactive(true)
+                    .show(|_| {});
+                if under_resp.clicked {
+                    under_clicked += 1;
+                }
+
+                ui.overlay(|ui| {
+                    let over_resp = ui
+                        .container()
+                        .id("over_panel")
+                        .pos(30.0, 30.0)
+                        .width(120.0)
+                        .height(120.0)
+                        .z_index(45.0)
+                        .overlay()
+                        .interactive(true)
+                        .show(|_| {});
+                    if over_resp.clicked {
+                        over_clicked += 1;
+                    }
+                });
+
+                prev_occlusion_ids = std::mem::take(&mut ui.next_occlusion_ids);
+                prev_modal_active = ui.modal_active;
+            }
+            layout_cache = next_layout_cache;
+            screen_layout_cache = next_screen_layout_cache;
+            widget_window_map = next_widget_window_map;
+        }
+
+        assert_eq!(under_clicked, 0, "Overlay must occlude underlying container");
+        assert_eq!(over_clicked, 1, "Overlay container itself must remain clickable");
+        assert!(
+            !prev_occlusion_ids.is_empty(),
+            "Overlay must be tracked in next_occlusion_ids"
         );
     }
 }
