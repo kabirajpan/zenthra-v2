@@ -364,10 +364,11 @@ impl<'u, 'a> ImageBuilder<'u, 'a> {
         }
 
         // Texture UV Mapping
+        let has_known_size = self.ui.image_sizes.contains_key(&self.source);
         let uv_rect = if img_w <= 0.0 || img_h <= 0.0 || orig_w <= 0.0 || orig_h <= 0.0 {
             [0.0, 0.0, 1.0, 1.0]
         } else {
-            let r_t = orig_w / orig_h;
+            let r_t = if has_known_size { orig_w / orig_h } else { ratio };
             let r_w = img_w / img_h;
             let base_uv = match self.fit {
                 ObjectFit::Fill => [0.0, 0.0, 1.0, 1.0],

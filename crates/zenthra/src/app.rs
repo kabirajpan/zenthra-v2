@@ -218,6 +218,9 @@ impl App {
             std::collections::VecDeque::new();
         let mut loading_textures: std::collections::HashSet<zenthra_core::ImageSource> =
             std::collections::HashSet::new();
+        let mut failed_textures: std::collections::HashSet<zenthra_core::ImageSource> =
+            std::collections::HashSet::new();
+        let active_tex_loads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let (tx, rx) = std::sync::mpsc::channel::<(
             zenthra_core::ImageSource,
             Result<(wgpu::BindGroup, u32, u32), String>,
@@ -257,6 +260,7 @@ impl App {
             custom_renderers_list.into_iter().collect();
         let mut custom_pipelines: std::collections::HashMap<&'static str, wgpu::RenderPipeline> =
             std::collections::HashMap::new();
+        let mut rect_vbuf_pool: Vec<(wgpu::Buffer, u64)> = Vec::new();
         let mut active_gpu_gen: u64 = 0;
 
         let is_transparent = self.platform.is_transparent();
@@ -278,7 +282,9 @@ impl App {
                 image_sizes.clear();
                 texture_lru.clear();
                 loading_textures.clear();
+                failed_textures.clear();
                 custom_pipelines.clear();
+                rect_vbuf_pool.clear();
             }
             active_gpu_gen = cur_gpu_gen;
             let device = frame.window.gpu.device.clone();
@@ -344,6 +350,7 @@ impl App {
                         needs_redraw = true;
                     }
                     Err(e) => {
+                        failed_textures.insert(source);
                         eprintln!("Background texture load failed: {}", e);
                     }
                 }
@@ -433,19 +440,6 @@ impl App {
                 .get_or_insert_with(|| zenthra_render::ImagePipeline::new(&device, config.format));
             ip.prepare(queue, width, height);
 
-            // Lazily create / resize blur & blit pipelines + scratch textures
-            let bp = blur_pipeline.get_or_insert_with(|| BlurPipeline::new(&device, config.format));
-            let blitp = blit_pipeline.get_or_insert_with(|| BlitPipeline::new(&device, config.format));
-            let scratch = {
-                let needs_new = blur_scratch.as_ref().map_or(true, |s| s.needs_resize(width, height));
-                if needs_new {
-                    blur_scratch = Some(BlurScratch::with_pipeline(&device, width, height, config.format, bp));
-                }
-                let s = blur_scratch.as_ref().unwrap();
-                s.begin_frame();
-                s
-            };
-
             let font_system = engine.font_system();
             let (logical_w, logical_h) = (width as f32 / sf, height as f32 / sf);
 
@@ -476,7 +470,12 @@ impl App {
                         &widget_window_map,
                         &mut next_widget_window_map,
                         &image_sizes,
-                    ).with_active_overlays(prev_active_overlays.clone());
+                    )
+                    .with_active_overlays(prev_active_overlays.clone())
+                    .with_gpu_capabilities(
+                        frame.window.gpu.is_gl_or_downlevel,
+                        frame.window.gpu.max_texture_dimension_2d,
+                    );
 
                     f(&mut ui);
 
@@ -624,6 +623,7 @@ impl App {
                                 texture_cache.insert(id_cmd.source.clone(), (std::sync::Arc::new(bg), w, h));
                                 image_sizes.insert(id_cmd.source.clone(), (w, h));
                                 texture_lru.push_back(id_cmd.source.clone());
+                                needs_redraw = true;
                             }
                         }
                     }
@@ -642,12 +642,27 @@ impl App {
                 let view = surface_texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
                 let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Zenthra Frame") });
 
-                // ── OFFSCREEN TEXTURE ──────────────────────────────────────────
-                // All rendering targets scratch.full_a (RENDER_ATTACHMENT | COPY_SRC).
-                // This lets us snapshot the scene for backdrop blur without touching the surface.
-                let offscreen_view = &scratch.full_a_v;
+                let uses_offscreen_effects = draws.iter().chain(overlays.iter()).any(|c| {
+                    matches!(
+                        c,
+                        DrawCommand::BackdropBlur(_) | DrawCommand::CustomPostProcess(_)
+                    )
+                });
+                let scratch_opt = if uses_offscreen_effects {
+                    let bp = blur_pipeline.get_or_insert_with(|| BlurPipeline::new(&device, config.format));
+                    let needs_new = blur_scratch.as_ref().map_or(true, |s| s.needs_resize(width, height));
+                    if needs_new {
+                        blur_scratch = Some(BlurScratch::with_pipeline(&device, width, height, config.format, bp));
+                    }
+                    let s = blur_scratch.as_ref().unwrap();
+                    s.begin_frame();
+                    Some(s)
+                } else {
+                    None
+                };
+                let render_target_view = scratch_opt.map_or(&view, |s| &s.full_a_v);
 
-                // ── PASS 1: CLEAR offscreen ────────────────────────────────────
+                // ── PASS 1: CLEAR render target ────────────────────────────────
                 let clear_color = if let Some(tint) = backdrop_tint {
                     let mut alpha = tint.a;
                     if let Some(op) = backdrop_opacity {
@@ -684,7 +699,7 @@ impl App {
                     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some("Clear Pass"),
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: offscreen_view,
+                            view: render_target_view,
                             resolve_target: None,
                             ops: wgpu::Operations {
                                 load: wgpu::LoadOp::Clear(clear_color),
@@ -702,6 +717,7 @@ impl App {
                 rp.prepare(&device, queue, width, height, &[]);
 
                 let mut temp_buffers: Vec<wgpu::Buffer> = Vec::new();
+                let mut rect_pool_cursor: usize = 0;
 
                 // ── Ordered draw loop (handles BackdropBlur in-order) ──────────
                 // Batches rect/image/text commands as before, but flushes them before
@@ -709,34 +725,53 @@ impl App {
                 let flush_rects = |encoder: &mut wgpu::CommandEncoder,
                                    dst: &wgpu::TextureView,
                                    instances: &[zenthra_render::RectInstance],
-                                   temp_bufs: &mut Vec<wgpu::Buffer>| {
+                                   rect_pool: &mut Vec<(wgpu::Buffer, u64)>,
+                                   pool_cursor: &mut usize| {
                     if instances.is_empty() { return; }
-                    use wgpu::util::DeviceExt;
-                    let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("Rect Batch"),
-                        contents: bytemuck::cast_slice(instances),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    });
-                    {
-                        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                            label: Some("Rect Pass"),
-                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                view: dst,
-                                resolve_target: None,
-                                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                                depth_slice: None,
-                            })],
-                            depth_stencil_attachment: None,
-                            timestamp_writes: None,
-                            occlusion_query_set: None,
-                            multiview_mask: None,
+                    let bytes: &[u8] = bytemuck::cast_slice(instances);
+                    let byte_len = bytes.len() as u64;
+                    let needed = byte_len.max(256);
+                    if *pool_cursor >= rect_pool.len() {
+                        let cap = needed.next_power_of_two();
+                        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                            label: Some("Rect Batch Pooled"),
+                            size: cap,
+                            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                            mapped_at_creation: false,
                         });
-                        pass.set_pipeline(&rp.pipeline);
-                        pass.set_bind_group(0, &rp.uniform_bg, &[]);
-                        pass.set_vertex_buffer(0, buf.slice(..));
-                        pass.draw(0..6, 0..instances.len() as u32);
+                        rect_pool.push((buf, cap));
+                    } else if rect_pool[*pool_cursor].1 < needed {
+                        let cap = needed.next_power_of_two();
+                        rect_pool[*pool_cursor] = (
+                            device.create_buffer(&wgpu::BufferDescriptor {
+                                label: Some("Rect Batch Pooled"),
+                                size: cap,
+                                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                                mapped_at_creation: false,
+                            }),
+                            cap,
+                        );
                     }
-                    temp_bufs.push(buf);
+                    let (ref buf, _) = rect_pool[*pool_cursor];
+                    *pool_cursor += 1;
+                    queue.write_buffer(buf, 0, bytes);
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("Rect Pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: dst,
+                            resolve_target: None,
+                            ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                            depth_slice: None,
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    pass.set_pipeline(&rp.pipeline);
+                    pass.set_bind_group(0, &rp.uniform_bg, &[]);
+                    pass.set_vertex_buffer(0, buf.slice(0..byte_len));
+                    pass.draw(0..6, 0..instances.len() as u32);
                 };
 
                 let mut process_commands = |encoder: &mut wgpu::CommandEncoder,
@@ -756,7 +791,13 @@ impl App {
                                      pending_texts: &mut Vec<&zenthra_widgets::ui::TextDraw>,
                                      pending_overlay_rects: &mut Vec<zenthra_render::RectInstance>,
                                      temp_bufs: &mut Vec<wgpu::Buffer>| {
-                        flush_rects(encoder, dst, pending_rects, temp_bufs);
+                        flush_rects(
+                            encoder,
+                            dst,
+                            pending_rects,
+                            &mut rect_vbuf_pool,
+                            &mut rect_pool_cursor,
+                        );
                         pending_rects.clear();
 
                         // Images
@@ -817,7 +858,13 @@ impl App {
                         }
 
                         // Overlay rects
-                        flush_rects(encoder, dst, pending_overlay_rects, temp_bufs);
+                        flush_rects(
+                            encoder,
+                            dst,
+                            pending_overlay_rects,
+                            &mut rect_vbuf_pool,
+                            &mut rect_pool_cursor,
+                        );
                         pending_overlay_rects.clear();
                     };
 
@@ -935,16 +982,21 @@ impl App {
                                     }
                                     continue;
                                 }
-                                // Kick off async load if needed
+                                // Kick off bounded async load if needed (cap concurrent decoders for mobile smoothness)
                                 if !texture_cache.contains_key(&id_cmd.source) {
-                                    if !loading_textures.contains(&id_cmd.source) {
+                                    if !loading_textures.contains(&id_cmd.source)
+                                        && !failed_textures.contains(&id_cmd.source)
+                                        && active_tex_loads.load(std::sync::atomic::Ordering::Relaxed) < 3
+                                    {
                                         loading_textures.insert(id_cmd.source.clone());
+                                        active_tex_loads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                         let tx2 = tx.clone();
                                         let device2 = device.clone();
                                         let queue2 = frame.window.gpu.queue.clone();
                                         let bgl2 = ip.texture_bgl.clone();
                                         let source2 = id_cmd.source.clone();
                                         let winit2 = frame.window.winit_window.clone();
+                                        let loads_counter = std::sync::Arc::clone(&active_tex_loads);
                                         std::thread::spawn(move || {
                                             let result = match &source2 {
                                                 zenthra_core::ImageSource::Path(p) => {
@@ -953,7 +1005,7 @@ impl App {
                                                 }
                                                 zenthra_core::ImageSource::Thumbnail(p) => {
                                                     std::fs::read(p).map_err(|e| format!("{e:?}")).and_then(|bytes|
-                                                        zenthra_render::texture::create_texture_bind_group_thumbnail(&device2, &queue2, &bgl2, &bytes, 420).map_err(|e| format!("{e:?}")))
+                                                        zenthra_render::texture::create_texture_bind_group_thumbnail(&device2, &queue2, &bgl2, &bytes, 240).map_err(|e| format!("{e:?}")))
                                                 }
                                                 zenthra_core::ImageSource::Bytes(b) => {
                                                     zenthra_render::texture::create_texture_bind_group(&device2, &queue2, &bgl2, b).map_err(|e| format!("{e:?}"))
@@ -967,9 +1019,15 @@ impl App {
                                                     Ok((bg, w, h))
                                                 }
                                             };
+                                            loads_counter.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
                                             let _ = tx2.send((source2, result));
                                             winit2.request_redraw();
                                         });
+                                    } else if !texture_cache.contains_key(&id_cmd.source)
+                                        && !failed_textures.contains(&id_cmd.source)
+                                    {
+                                        // Queue next batch cleanly on next frame once current 3 complete
+                                        needs_redraw = true;
                                     }
                                 } else {
                                     if let Some(pos) = texture_lru.iter().position(|x| *x == id_cmd.source) {
@@ -1051,6 +1109,11 @@ impl App {
                                 pending_overlay_rects.push(inst);
                             }
                             DrawCommand::BackdropBlur(bd) => {
+                                let Some(scratch) = scratch_opt else {
+                                    continue;
+                                };
+                                let bp = blur_pipeline.get_or_insert_with(|| BlurPipeline::new(&device, config.format));
+                                let blitp = blit_pipeline.get_or_insert_with(|| BlitPipeline::new(&device, config.format));
                                 // ── Flush everything drawn so far ─────────────
                                 flush_all(encoder,
                                     &mut pending_rects, &mut pending_images,
@@ -1096,6 +1159,11 @@ impl App {
                                 );
                             }
                             DrawCommand::CustomPostProcess(cp) => {
+                                let Some(scratch) = scratch_opt else {
+                                    continue;
+                                };
+                                let bp = blur_pipeline.get_or_insert_with(|| BlurPipeline::new(&device, config.format));
+                                let blitp = blit_pipeline.get_or_insert_with(|| BlitPipeline::new(&device, config.format));
                                 // ── Flush everything drawn so far ─────────────
                                 flush_all(encoder,
                                     &mut pending_rects, &mut pending_images,
@@ -1329,10 +1397,10 @@ impl App {
                                     let sx0 = (cr.clip_rect[0] * sf).max(0.0).floor() as u32;
                                     let sy0 = (cr.clip_rect[1] * sf).max(0.0).floor() as u32;
                                     let sx1 = ((cr.clip_rect[0] + cr.clip_rect[2]) * sf)
-                                        .min(scratch.width as f32)
+                                        .min(width as f32)
                                         .ceil() as u32;
                                     let sy1 = ((cr.clip_rect[1] + cr.clip_rect[3]) * sf)
-                                        .min(scratch.height as f32)
+                                        .min(height as f32)
                                         .ceil() as u32;
                                     let sw = sx1.saturating_sub(sx0);
                                     let sh = sy1.saturating_sub(sy0);
@@ -1342,13 +1410,13 @@ impl App {
                                             queue,
                                             encoder,
                                             target_view: dst,
-                                            target_format: scratch.format,
-                                            target_width: scratch.width,
-                                            target_height: scratch.height,
+                                            target_format: config.format,
+                                            target_width: width,
+                                            target_height: height,
                                             viewport_px: [vx, vy, vw, vh],
                                             scissor_px: [
-                                                sx0.min(scratch.width),
-                                                sy0.min(scratch.height),
+                                                sx0.min(width),
+                                                sy0.min(height),
                                                 sw,
                                                 sh,
                                             ],
@@ -1370,49 +1438,22 @@ impl App {
                         temp_bufs);
                 };
 
-                process_commands(&mut encoder, offscreen_view, &draws, &mut temp_buffers);
-                process_commands(&mut encoder, offscreen_view, &overlays, &mut temp_buffers);
+                process_commands(&mut encoder, render_target_view, &draws, &mut temp_buffers);
+                process_commands(&mut encoder, render_target_view, &overlays, &mut temp_buffers);
 
-                // ── FINAL: Blit offscreen → surface ────────────────────────────
-                blitp.blit_to(
-                    &device, &mut encoder,
-                    offscreen_view,
-                    &view,
-                    wgpu::LoadOp::Clear(clear_color),
-                );
+                if let Some(s) = scratch_opt {
+                    let blitp = blit_pipeline.get_or_insert_with(|| BlitPipeline::new(&device, config.format));
+                    blitp.blit_to(
+                        &device, &mut encoder,
+                        &s.full_a_v,
+                        &view,
+                        wgpu::LoadOp::Clear(clear_color),
+                    );
+                }
 
                 queue.submit(std::iter::once(encoder.finish()));
                 surface_texture.present();
             }
-
-            // Compare layout caches to see if layout changed
-            let mut layout_changed = false;
-            if layout_cache.len() != next_layout_cache.len() {
-                layout_changed = true;
-            } else {
-                for (id, (rect, _)) in &next_layout_cache {
-                    if let Some((old_rect, _)) = layout_cache.get(id) {
-                        if (old_rect.origin.x - rect.origin.x).abs() > 0.1 ||
-                           (old_rect.origin.y - rect.origin.y).abs() > 0.1 ||
-                           (old_rect.size.width - rect.size.width).abs() > 0.1 ||
-                           (old_rect.size.height - rect.size.height).abs() > 0.1 {
-                            layout_changed = true;
-                            break;
-                        }
-                    } else {
-                        layout_changed = true;
-                        break;
-                    }
-                }
-            }
-
-            // NOTE: layout_changed is intentionally NOT used to schedule a new frame here.
-            // Doing so creates an infinite loop: any transient widget change (e.g. cursor blink
-            // appearing → disappearing → layout_changed=true → needs_redraw=true → next frame →
-            // cursor blinks again → repeat at 100% CPU).
-            // Layout changes that require a redraw are already driven by the events that caused
-            // them (keypress, mouse click, blink timer, signal change, etc).
-            let _ = layout_changed;
 
             // Swap layout caches for next frame
             layout_cache = next_layout_cache;

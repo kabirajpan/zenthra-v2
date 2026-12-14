@@ -718,7 +718,9 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         let clip = [ox, oy, w, h];
 
         // Glassmorphism/Custom Shaders: emit draw command before background
-        let filter_draw = if let Some(ref filter) = self.backdrop_filter {
+        let filter_draw = if self.ui.disable_backdrop_blur {
+            None
+        } else if let Some(ref filter) = self.backdrop_filter {
             let mut blur_radius = 0.0;
             let mut blur_type = zenthra_core::style::blur::Type::Normal;
             let mut brightness = 1.0;

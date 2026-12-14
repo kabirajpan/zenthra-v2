@@ -7,6 +7,7 @@ use zenthra_platform::event::{KeyCode, PlatformEvent};
 use zenthra_render::RectInstance;
 use zenthra_text::prelude::*;
 
+#[derive(Clone)]
 pub struct TextDraw {
     pub text: String,
     pub pos: [f32; 2],
@@ -14,6 +15,7 @@ pub struct TextDraw {
     pub clip: [f32; 4],
 }
 
+#[derive(Clone)]
 pub struct OverlayRectDraw {
     pub x: f32,
     pub y: f32,
@@ -23,10 +25,12 @@ pub struct OverlayRectDraw {
     pub clip: [f32; 4],
 }
 
+#[derive(Clone)]
 pub struct RectDraw {
     pub instance: RectInstance,
 }
 
+#[derive(Clone)]
 pub struct ImageDraw {
     pub source: zenthra_core::ImageSource,
     pub instance: zenthra_render::ImageInstance,
@@ -39,6 +43,7 @@ pub struct ImageDraw {
 /// The renderer will copy the current offscreen framebuffer region,
 /// run a Dual-Kawase blur pass, and composite it as the background
 /// before drawing the tinted/bordered rect on top.
+#[derive(Clone)]
 pub struct BackdropBlurDraw {
     /// Position and size in logical pixels
     pub x: f32,
@@ -60,6 +65,7 @@ pub struct BackdropBlurDraw {
     pub blur_type: zenthra_core::style::blur::Type,
 }
 
+#[derive(Clone)]
 pub struct CustomPostProcessDraw {
     pub x: f32,
     pub y: f32,
@@ -72,6 +78,7 @@ pub struct CustomPostProcessDraw {
     pub params: [f32; 8],
 }
 
+#[derive(Clone)]
 pub struct CustomRenderDraw {
     pub renderer_id: &'static str,
     pub rect: [f32; 4],
@@ -79,6 +86,7 @@ pub struct CustomRenderDraw {
     pub payload: std::sync::Arc<dyn std::any::Any + Send + Sync>,
 }
 
+#[derive(Clone)]
 pub enum DrawCommand {
     Rect(RectDraw),
     Text(TextDraw),
@@ -167,6 +175,9 @@ pub struct Ui<'a> {
     pub back_pressed: bool,
     pub safe_area_insets: (f32, f32, f32, f32),
     pub current_z_index: f32,
+    pub disable_backdrop_blur: bool,
+    pub gpu_is_downlevel: bool,
+    pub gpu_max_tex_2d: u32,
 }
 
 static SYSTEM_CLIPBOARD_GET: std::sync::OnceLock<fn() -> Option<String>> = std::sync::OnceLock::new();
@@ -408,7 +419,16 @@ impl<'a> Ui<'a> {
             back_pressed,
             safe_area_insets,
             current_z_index: 0.0,
+            disable_backdrop_blur: false,
+            gpu_is_downlevel: false,
+            gpu_max_tex_2d: 8192,
         }
+    }
+
+    pub fn with_gpu_capabilities(mut self, is_downlevel: bool, max_tex_2d: u32) -> Self {
+        self.gpu_is_downlevel = is_downlevel;
+        self.gpu_max_tex_2d = max_tex_2d.max(2048);
+        self
     }
 
     pub fn with_active_overlays(mut self, overlays: Vec<Id>) -> Self {

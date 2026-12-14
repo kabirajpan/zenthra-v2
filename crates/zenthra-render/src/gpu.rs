@@ -12,41 +12,77 @@ pub struct GpuContext {
     pub config: wgpu::SurfaceConfiguration,
     pub size: winit::dpi::PhysicalSize<u32>,
     pub scale_factor: f64,
+    pub is_gl_or_downlevel: bool,
+    pub max_texture_dimension_2d: u32,
+}
+
+async fn init_surface_with_backend(
+    window: Arc<Window>,
+    backends: wgpu::Backends,
+) -> Option<(wgpu::Surface<'static>, wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends,
+        flags: wgpu::InstanceFlags::default(),
+        memory_budget_thresholds: Default::default(),
+        backend_options: Default::default(),
+        display: Default::default(),
+    });
+    let surface = instance.create_surface(window).ok()?;
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+        })
+        .await
+        .ok()?;
+    if !adapter.is_surface_supported(&surface) {
+        return None;
+    }
+    for limits in [
+        adapter.limits(),
+        wgpu::Limits::default(),
+        wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+    ] {
+        if let Ok((device, queue)) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("Zenthra Device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: limits,
+                memory_hints: Default::default(),
+                trace: wgpu::Trace::Off,
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            })
+            .await
+        {
+            return Some((surface, adapter, device, queue));
+        }
+    }
+    None
 }
 
 impl GpuContext {
     pub async fn new(window: Arc<Window>) -> Self {
         let size = window.inner_size();
 
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
-            flags: wgpu::InstanceFlags::default(),
-            memory_budget_thresholds: Default::default(),
-            backend_options: Default::default(),
-            display: Default::default(),
-        });
-        let surface = instance.create_surface(window.clone()).unwrap();
+        let mut picked = None;
+        for backends in [
+            wgpu::Backends::VULKAN,
+            wgpu::Backends::GL,
+            wgpu::Backends::all(),
+        ] {
+            if let Some(found) = init_surface_with_backend(window.clone(), backends).await {
+                picked = Some(found);
+                break;
+            }
+        }
+        let (surface, adapter, device, queue) = picked.expect("Failed to initialize any wgpu GPU backend");
 
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-            })
-            .await
-            .unwrap();
-
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("Zenthra Device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
-                memory_hints: Default::default(),
-                trace: wgpu::Trace::Off,
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            })
-            .await
-            .unwrap();
+        let info = adapter.get_info();
+        let dev_limits = device.limits();
+        let is_gl_or_downlevel = matches!(info.backend, wgpu::Backend::Gl)
+            || dev_limits.max_texture_dimension_2d <= 4096;
+        let max_texture_dimension_2d = dev_limits.max_texture_dimension_2d;
 
         let surface_caps = surface.get_capabilities(&adapter);
         let surface_format = surface_caps
@@ -101,6 +137,8 @@ impl GpuContext {
             config,
             size,
             scale_factor,
+            is_gl_or_downlevel,
+            max_texture_dimension_2d,
         }
     }
 
