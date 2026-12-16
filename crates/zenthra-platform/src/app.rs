@@ -168,6 +168,10 @@ impl App {
             pinch_dist: None,
             pinch_last_center: None,
             in_pinch: false,
+            last_touch_move_time: None,
+            touch_velocity: (0.0, 0.0),
+            fling_velocity: None,
+            fling_last_time: None,
         };
         if let Err(err) = event_loop.run_app(&mut runner) {
             match err {
@@ -205,6 +209,10 @@ struct AppRunner {
     pinch_dist: Option<f64>,
     pinch_last_center: Option<(f64, f64)>,
     in_pinch: bool,
+    last_touch_move_time: Option<std::time::Instant>,
+    touch_velocity: (f32, f32),
+    fling_velocity: Option<(f32, f32)>,
+    fling_last_time: Option<std::time::Instant>,
 }
 
 impl AppRunner {
@@ -214,6 +222,34 @@ impl AppRunner {
         };
 
         let mut needs_redraw = false;
+
+        if let Some((mut vx, mut vy)) = self.fling_velocity {
+            let now = std::time::Instant::now();
+            let dt = self
+                .fling_last_time
+                .map(|t| (now - t).as_secs_f32())
+                .unwrap_or(1.0 / 60.0)
+                .clamp(0.001, 0.05);
+            self.fling_last_time = Some(now);
+            let step_x = vx * dt;
+            let step_y = vy * dt;
+            if step_x.abs() > 0.05 || step_y.abs() > 0.05 {
+                self.pending_events.push(PlatformEvent::TouchScroll {
+                    delta_x: step_x,
+                    delta_y: step_y,
+                });
+            }
+            let decay = (-5.5 * dt).exp();
+            vx *= decay;
+            vy *= decay;
+            if (vx * vx + vy * vy).sqrt() < 25.0 {
+                self.fling_velocity = None;
+                self.fling_last_time = None;
+            } else {
+                self.fling_velocity = Some((vx, vy));
+                needs_redraw = true;
+            }
+        }
 
         let mut request_redraw_at = None;
         let mut actions = Vec::new();
@@ -479,6 +515,7 @@ impl ApplicationHandler for AppRunner {
                     }
                 }
 
+                let mut should_request_redraw = true;
                 if !self.in_pinch
                     && touch.phase == winit::event::TouchPhase::Started
                     && self.active_touch_id.is_none()
@@ -487,11 +524,21 @@ impl ApplicationHandler for AppRunner {
                     self.touch_start_pos = Some((touch.location.x, touch.location.y));
                     self.touch_last_pos = Some((touch.location.x, touch.location.y));
                     self.touch_is_scroll = false;
+                    self.last_touch_move_time = Some(std::time::Instant::now());
+                    self.touch_velocity = (0.0, 0.0);
+                    self.fling_velocity = None;
+                    self.fling_last_time = None;
                 }
 
                 if !self.in_pinch && self.active_touch_id == Some(touch.id) {
                     match touch.phase {
                         winit::event::TouchPhase::Started => {
+                            self.pending_events.push(PlatformEvent::Touch {
+                                id: touch.id,
+                                phase: touch.phase,
+                                x: touch.location.x,
+                                y: touch.location.y,
+                            });
                             self.pending_events.push(PlatformEvent::MouseMoved {
                                 x: touch.location.x,
                                 y: touch.location.y,
@@ -502,6 +549,7 @@ impl ApplicationHandler for AppRunner {
                             });
                         }
                         winit::event::TouchPhase::Moved => {
+                            let now = std::time::Instant::now();
                             let (lx, ly) = self
                                 .touch_last_pos
                                 .unwrap_or((touch.location.x, touch.location.y));
@@ -517,11 +565,44 @@ impl ApplicationHandler for AppRunner {
                             let dy = (touch.location.y - ly) as f32 / sf;
                             let total_dist =
                                 (touch.location.x - sx).hypot(touch.location.y - sy) / sf as f64;
+                            if dx.abs() < 0.35 && dy.abs() < 0.35 && !self.touch_is_scroll {
+                                should_request_redraw = false;
+                            }
                             self.touch_last_pos = Some((touch.location.x, touch.location.y));
+                            if let Some(prev_t) = self.last_touch_move_time {
+                                let dt = (now - prev_t).as_secs_f32();
+                                if dt > 0.001 && dt < 0.15 {
+                                    let inst_vx = dx / dt;
+                                    let inst_vy = dy / dt;
+                                    self.touch_velocity = (
+                                        self.touch_velocity.0 * 0.45 + inst_vx * 0.55,
+                                        self.touch_velocity.1 * 0.45 + inst_vy * 0.55,
+                                    );
+                                }
+                            }
+                            self.last_touch_move_time = Some(now);
 
                             // Touch Slop: once finger moves > 8.0 dp, gesture is classified as a drag/scroll
                             if !self.touch_is_scroll && total_dist > 8.0 {
                                 self.touch_is_scroll = true;
+                            }
+
+                            if let Some(PlatformEvent::Touch {
+                                phase: winit::event::TouchPhase::Moved,
+                                x,
+                                y,
+                                ..
+                            }) = self.pending_events.last_mut()
+                            {
+                                *x = touch.location.x;
+                                *y = touch.location.y;
+                            } else {
+                                self.pending_events.push(PlatformEvent::Touch {
+                                    id: touch.id,
+                                    phase: touch.phase,
+                                    x: touch.location.x,
+                                    y: touch.location.y,
+                                });
                             }
 
                             // Coalesce MouseMoved: update existing MouseMoved in queue
@@ -545,6 +626,7 @@ impl ApplicationHandler for AppRunner {
                                 && self.touch_points.len() < 2
                                 && (dx.abs() > 0.01 || dy.abs() > 0.01)
                             {
+                                should_request_redraw = true;
                                 if let Some(delta) =
                                     self.pending_events.iter_mut().rev().find_map(|e| match e {
                                         PlatformEvent::TouchScroll { delta_x, delta_y } => {
@@ -564,6 +646,12 @@ impl ApplicationHandler for AppRunner {
                             }
                         }
                         winit::event::TouchPhase::Ended => {
+                            self.pending_events.push(PlatformEvent::Touch {
+                                id: touch.id,
+                                phase: touch.phase,
+                                x: touch.location.x,
+                                y: touch.location.y,
+                            });
                             self.pending_events.push(PlatformEvent::MouseMoved {
                                 x: touch.location.x,
                                 y: touch.location.y,
@@ -578,13 +666,33 @@ impl ApplicationHandler for AppRunner {
                                     x: touch.location.x,
                                     y: touch.location.y,
                                 });
+                            } else if self
+                                .last_touch_move_time
+                                .is_some_and(|t| t.elapsed().as_millis() < 100)
+                            {
+                                let (vx, vy) = self.touch_velocity;
+                                if (vx * vx + vy * vy).sqrt() > 140.0 {
+                                    self.fling_velocity = Some((
+                                        vx.clamp(-3200.0, 3200.0),
+                                        vy.clamp(-3200.0, 3200.0),
+                                    ));
+                                    self.fling_last_time = Some(std::time::Instant::now());
+                                }
                             }
                             self.active_touch_id = None;
                             self.touch_start_pos = None;
                             self.touch_last_pos = None;
                             self.touch_is_scroll = false;
+                            self.last_touch_move_time = None;
+                            self.touch_velocity = (0.0, 0.0);
                         }
                         winit::event::TouchPhase::Cancelled => {
+                            self.pending_events.push(PlatformEvent::Touch {
+                                id: touch.id,
+                                phase: touch.phase,
+                                x: touch.location.x,
+                                y: touch.location.y,
+                            });
                             self.pending_events.push(PlatformEvent::MouseButton {
                                 button: winit::event::MouseButton::Left,
                                 state: winit::event::ElementState::Released,
@@ -593,11 +701,16 @@ impl ApplicationHandler for AppRunner {
                             self.touch_start_pos = None;
                             self.touch_last_pos = None;
                             self.touch_is_scroll = false;
+                            self.last_touch_move_time = None;
+                            self.touch_velocity = (0.0, 0.0);
+                            self.fling_velocity = None;
                         }
                     }
                 }
-                if let Some(w) = &mut self.window {
-                    w.request_redraw();
+                if should_request_redraw {
+                    if let Some(w) = &mut self.window {
+                        w.request_redraw();
+                    }
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {

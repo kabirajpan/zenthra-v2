@@ -6,13 +6,21 @@ use cosmic_text::{Buffer, FontSystem, Metrics, Shaping};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-#[derive(Hash, PartialEq, Eq, Clone)]
-struct ShapeCacheKey {
+static FONT_DB_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+/// Marks cached text shaping results as stale after external font database updates.
+pub fn invalidate_shape_cache() {
+    FONT_DB_EPOCH.fetch_add(1, Ordering::Relaxed);
+}
+
+#[derive(Clone)]
+struct ShapeKeyOwned {
     font_system_ptr: usize,
-    font_db_len: usize,
-    text: String,
+    font_epoch: u64,
+    text: Box<str>,
     font_size_bits: u32,
     line_height_bits: u32,
     wrap: u8,
@@ -21,28 +29,67 @@ struct ShapeCacheKey {
     max_width_bits: Option<u32>,
     max_height_bits: Option<u32>,
     scale_factor_bits: u32,
-    font_family: Option<String>,
+    font_family: Option<Box<str>>,
     font_weight: u16,
     font_style: u8,
 }
 
+impl ShapeKeyOwned {
+    #[inline]
+    fn matches(
+        &self,
+        font_system_ptr: usize,
+        font_epoch: u64,
+        text: &str,
+        font_size_bits: u32,
+        line_height_bits: u32,
+        wrap: u8,
+        ellipsis: bool,
+        align: Option<u8>,
+        max_width_bits: Option<u32>,
+        max_height_bits: Option<u32>,
+        scale_factor_bits: u32,
+        font_family: Option<&str>,
+        font_weight: u16,
+        font_style: u8,
+    ) -> bool {
+        self.font_system_ptr == font_system_ptr
+            && self.font_epoch == font_epoch
+            && self.font_size_bits == font_size_bits
+            && self.line_height_bits == line_height_bits
+            && self.wrap == wrap
+            && self.ellipsis == ellipsis
+            && self.align == align
+            && self.max_width_bits == max_width_bits
+            && self.max_height_bits == max_height_bits
+            && self.scale_factor_bits == scale_factor_bits
+            && self.font_weight == font_weight
+            && self.font_style == font_style
+            && self.font_family.as_deref() == font_family
+            && &*self.text == text
+    }
+}
+
 struct ShapeCacheEntry {
     last_used: u64,
-    buffer: ShapedBuffer,
+    key: ShapeKeyOwned,
+    buffer: Arc<ShapedBuffer>,
 }
 
 struct ThreadShapeCache {
-    map: HashMap<ShapeCacheKey, ShapeCacheEntry>,
+    buckets: HashMap<u64, Vec<ShapeCacheEntry>>,
     scratch_buffer: Option<(usize, Buffer)>,
     tick: u64,
+    entry_count: usize,
 }
 
 impl ThreadShapeCache {
     fn new() -> Self {
         Self {
-            map: HashMap::with_capacity(512),
+            buckets: HashMap::with_capacity(512),
             scratch_buffer: None,
             tick: 0,
+            entry_count: 0,
         }
     }
 }
@@ -66,14 +113,21 @@ fn weight_to_u16(w: FontWeight) -> u16 {
     }
 }
 
-fn build_shape_key(
+#[inline]
+fn fnv_u64(h: &mut u64, v: u64) {
+    *h ^= v;
+    *h = h.wrapping_mul(0x100000001b3);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn hash_shape_params(
     font_system_ptr: usize,
-    font_db_len: usize,
+    font_epoch: u64,
     text: &str,
     options: &TextOptions,
     layout_width: Option<f32>,
     layout_height: Option<f32>,
-) -> ShapeCacheKey {
+) -> (u64, u8, Option<u8>, u8, Option<u32>, Option<u32>, u16) {
     let wrap = match options.wrap {
         TextWrap::Word => 0,
         TextWrap::Character => 1,
@@ -90,22 +144,36 @@ fn build_shape_key(
         FontStyle::Italic => 1,
         FontStyle::Oblique => 2,
     };
-    ShapeCacheKey {
-        font_system_ptr,
-        font_db_len,
-        text: text.to_string(),
-        font_size_bits: options.font_size.to_bits(),
-        line_height_bits: options.line_height.to_bits(),
-        wrap,
-        ellipsis: options.ellipsis,
-        align,
-        max_width_bits: options.max_width.or(layout_width).map(f32::to_bits),
-        max_height_bits: options.max_height.or(layout_height).map(f32::to_bits),
-        scale_factor_bits: options.scale_factor.to_bits(),
-        font_family: options.font_family.clone(),
-        font_weight: weight_to_u16(options.font_weight),
-        font_style,
+    let mw = options.max_width.or(layout_width).map(f32::to_bits);
+    let mh = options.max_height.or(layout_height).map(f32::to_bits);
+    let fw = weight_to_u16(options.font_weight);
+
+    let mut h: u64 = 0xcbf29ce484222325;
+    fnv_u64(&mut h, font_system_ptr as u64);
+    fnv_u64(&mut h, font_epoch);
+    fnv_u64(&mut h, options.font_size.to_bits() as u64);
+    fnv_u64(&mut h, options.line_height.to_bits() as u64);
+    fnv_u64(&mut h, wrap as u64);
+    fnv_u64(&mut h, options.ellipsis as u64);
+    fnv_u64(&mut h, align.map(|v| v as u64 + 1).unwrap_or(0));
+    fnv_u64(&mut h, mw.map(|v| v as u64 + 1).unwrap_or(0));
+    fnv_u64(&mut h, mh.map(|v| v as u64 + 1).unwrap_or(0));
+    fnv_u64(&mut h, options.scale_factor.to_bits() as u64);
+    fnv_u64(&mut h, fw as u64);
+    fnv_u64(&mut h, font_style as u64);
+    if let Some(ref fam) = options.font_family {
+        fnv_u64(&mut h, fam.len() as u64 + 1);
+        for b in fam.as_bytes() {
+            fnv_u64(&mut h, *b as u64);
+        }
+    } else {
+        fnv_u64(&mut h, 0);
     }
+    fnv_u64(&mut h, text.len() as u64);
+    for b in text.as_bytes() {
+        fnv_u64(&mut h, *b as u64);
+    }
+    (h, wrap, align, font_style, mw, mh, fw)
 }
 
 struct ZenthraFallback;
@@ -139,6 +207,8 @@ impl cosmic_text::Fallback for ZenthraFallback {
 pub struct CosmicFontProvider {
     pub font_system: Arc<Mutex<FontSystem>>,
     pub buffer: Buffer,
+    layout_w: Option<f32>,
+    layout_h: Option<f32>,
 }
 
 impl CosmicFontProvider {
@@ -165,6 +235,8 @@ impl CosmicFontProvider {
         Self {
             font_system,
             buffer,
+            layout_w: None,
+            layout_h: None,
         }
     }
 
@@ -173,38 +245,72 @@ impl CosmicFontProvider {
         Self {
             font_system,
             buffer,
+            layout_w: None,
+            layout_h: None,
         }
     }
 
     pub fn set_layout_size(&mut self, width: f32, height: f32) {
-        self.buffer.set_size(Some(width), Some(height));
+        self.layout_w = Some(width);
+        self.layout_h = Some(height);
     }
 
-    /// Shapes text using a bounded thread-local cache and a reusable `cosmic_text::Buffer`,
-    /// avoiding repeated `Buffer::new` allocations, double shaping across layout/render passes,
-    /// and unbounded `FontSystem::shape_run_cache` growth.
-    pub fn shape_cached(
+    /// Lock-free on cache hit: avoids `Mutex<FontSystem>` locking, lookup `String` allocations,
+    /// and `ShapedBuffer` cloning when the shaped text is already cached.
+    pub fn shape_cached_arc(
         font_system: &Arc<Mutex<FontSystem>>,
         text: &str,
         options: &TextOptions,
         layout_width: Option<f32>,
         layout_height: Option<f32>,
-    ) -> ShapedBuffer {
+    ) -> Arc<ShapedBuffer> {
         let ptr = Arc::as_ptr(font_system) as usize;
-        let mut fs = font_system.lock().unwrap();
-        let db_len = fs.db().len();
-        let key = build_shape_key(ptr, db_len, text, options, layout_width, layout_height);
+        let epoch = FONT_DB_EPOCH.load(Ordering::Relaxed);
+        let (hash, wrap, align, font_style, mw, mh, fw) =
+            hash_shape_params(ptr, epoch, text, options, layout_width, layout_height);
+        let fs_bits = options.font_size.to_bits();
+        let lh_bits = options.line_height.to_bits();
+        let sf_bits = options.scale_factor.to_bits();
+        let fam_ref = options.font_family.as_deref();
 
-        SHAPE_CACHE.with(|cell| {
+        let hit = SHAPE_CACHE.with(|cell| {
             let mut cache = cell.borrow_mut();
             cache.tick = cache.tick.wrapping_add(1);
             let tick = cache.tick;
-            if let Some(entry) = cache.map.get_mut(&key) {
-                entry.last_used = tick;
-                return entry.buffer.clone();
+            if let Some(bucket) = cache.buckets.get_mut(&hash) {
+                for entry in bucket.iter_mut() {
+                    if entry.key.matches(
+                        ptr,
+                        epoch,
+                        text,
+                        fs_bits,
+                        lh_bits,
+                        wrap,
+                        options.ellipsis,
+                        align,
+                        mw,
+                        mh,
+                        sf_bits,
+                        fam_ref,
+                        fw,
+                        font_style,
+                    ) {
+                        entry.last_used = tick;
+                        return Some(Arc::clone(&entry.buffer));
+                    }
+                }
             }
+            None
+        });
+        if let Some(buf) = hit {
+            return buf;
+        }
 
-            // Cache miss: shape using a reusable scratch Buffer for this FontSystem.
+        // Cache miss: acquire FontSystem lock once and shape into reusable scratch buffer.
+        let mut fs = font_system.lock().unwrap();
+        SHAPE_CACHE.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            let tick = cache.tick;
             let need_new = cache
                 .scratch_buffer
                 .as_ref()
@@ -215,29 +321,68 @@ impl CosmicFontProvider {
             }
             let (_, ref mut buf) = cache.scratch_buffer.as_mut().unwrap();
             buf.set_size(layout_width, layout_height);
-            let shaped = shape_with_buffer(&mut fs, buf, text, options);
+            let shaped = Arc::new(shape_with_buffer(&mut fs, buf, text, options));
 
-            if cache.map.len() >= 2048 {
+            if cache.entry_count >= 2048 {
                 let cutoff = tick.saturating_sub(512);
-                cache.map.retain(|_, entry| entry.last_used >= cutoff);
-                if cache.map.len() >= 1792 {
-                    cache.map.clear();
+                let mut new_count = 0usize;
+                cache.buckets.retain(|_, bucket| {
+                    bucket.retain(|entry| entry.last_used >= cutoff);
+                    new_count += bucket.len();
+                    !bucket.is_empty()
+                });
+                cache.entry_count = new_count;
+                if cache.entry_count >= 1792 {
+                    cache.buckets.clear();
+                    cache.entry_count = 0;
                 }
             }
-            cache.map.insert(
-                key,
-                ShapeCacheEntry {
+            let owned_key = ShapeKeyOwned {
+                font_system_ptr: ptr,
+                font_epoch: epoch,
+                text: text.into(),
+                font_size_bits: fs_bits,
+                line_height_bits: lh_bits,
+                wrap,
+                ellipsis: options.ellipsis,
+                align,
+                max_width_bits: mw,
+                max_height_bits: mh,
+                scale_factor_bits: sf_bits,
+                font_family: fam_ref.map(Into::into),
+                font_weight: fw,
+                font_style,
+            };
+            cache
+                .buckets
+                .entry(hash)
+                .or_default()
+                .push(ShapeCacheEntry {
                     last_used: tick,
-                    buffer: shaped.clone(),
-                },
-            );
+                    key: owned_key,
+                    buffer: Arc::clone(&shaped),
+                });
+            cache.entry_count += 1;
             shaped
         })
     }
 
+    pub fn shape_cached(
+        font_system: &Arc<Mutex<FontSystem>>,
+        text: &str,
+        options: &TextOptions,
+        layout_width: Option<f32>,
+        layout_height: Option<f32>,
+    ) -> ShapedBuffer {
+        (*Self::shape_cached_arc(font_system, text, options, layout_width, layout_height)).clone()
+    }
+
+    pub fn shape_arc(&mut self, text: &str, options: &TextOptions) -> Arc<ShapedBuffer> {
+        Self::shape_cached_arc(&self.font_system, text, options, self.layout_w, self.layout_h)
+    }
+
     pub fn shape(&mut self, text: &str, options: &TextOptions) -> ShapedBuffer {
-        let (lw, lh) = self.buffer.size();
-        Self::shape_cached(&self.font_system, text, options, lw, lh)
+        (*self.shape_arc(text, options)).clone()
     }
 
     pub fn load_font(&mut self, data: Vec<u8>) {
@@ -246,6 +391,7 @@ impl CosmicFontProvider {
             .unwrap()
             .db_mut()
             .load_font_data(data);
+        invalidate_shape_cache();
     }
 
     pub fn load_font_path(&mut self, path: &Path) -> std::io::Result<()> {
@@ -253,7 +399,9 @@ impl CosmicFontProvider {
             .lock()
             .unwrap()
             .db_mut()
-            .load_font_file(path)
+            .load_font_file(path)?;
+        invalidate_shape_cache();
+        Ok(())
     }
 }
 
@@ -455,6 +603,10 @@ impl FontProvider for CosmicFontProvider {
         self.shape(text, options)
     }
 
+    fn shape_arc(&mut self, text: &str, options: &TextOptions) -> Arc<ShapedBuffer> {
+        self.shape_arc(text, options)
+    }
+
     fn metrics(&self, options: &TextOptions) -> FontMetrics {
         let font_size = options.font_size;
         let line_height = font_size * options.line_height;
@@ -529,8 +681,9 @@ mod tests {
         let font_system = Arc::new(Mutex::new(FontSystem::new()));
         let opts = TextOptions::default();
 
-        let first = CosmicFontProvider::shape_cached(&font_system, "Cache Hit Test", &opts, Some(300.0), Some(100.0));
-        let second = CosmicFontProvider::shape_cached(&font_system, "Cache Hit Test", &opts, Some(300.0), Some(100.0));
+        let first = CosmicFontProvider::shape_cached_arc(&font_system, "Cache Hit Test", &opts, Some(300.0), Some(100.0));
+        let second = CosmicFontProvider::shape_cached_arc(&font_system, "Cache Hit Test", &opts, Some(300.0), Some(100.0));
+        assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(first.size(), second.size());
         assert_eq!(first.glyphs().len(), second.glyphs().len());
 
@@ -540,7 +693,7 @@ mod tests {
             let _ = CosmicFontProvider::shape_cached(&font_system, &s, &opts, Some(200.0), Some(40.0));
         }
         SHAPE_CACHE.with(|cell| {
-            assert!(cell.borrow().map.len() <= 2048);
+            assert!(cell.borrow().entry_count <= 2048);
         });
     }
 }

@@ -112,6 +112,7 @@ impl<'u, 'a> StackBuilder<'u, 'a> {
         let prev_child_origins = std::mem::take(&mut self.ui.child_origins);
         let prev_id_ranges = std::mem::take(&mut self.ui.id_ranges);
         let prev_id_log = std::mem::take(&mut self.ui.id_log);
+        let prev_hit_ranges = std::mem::take(&mut self.ui.child_hit_ranges);
 
         let prev_max_x = self.ui.max_x;
         let prev_max_y = self.ui.max_y;
@@ -151,6 +152,7 @@ impl<'u, 'a> StackBuilder<'u, 'a> {
         ));
 
         let parent_draws = std::mem::take(&mut self.ui.draws);
+        let parent_hits = std::mem::take(&mut self.ui.draw_hit_surfaces);
 
         self.ui.base_x = ox + self.style.padding.left + border_w;
         self.ui.base_y = oy + self.style.padding.top + border_w;
@@ -184,6 +186,8 @@ impl<'u, 'a> StackBuilder<'u, 'a> {
         let child_ids_only = std::mem::replace(&mut self.ui.id_log, prev_id_log);
         let child_id_ranges = std::mem::replace(&mut self.ui.id_ranges, prev_id_ranges);
         let children_draws = std::mem::replace(&mut self.ui.draws, parent_draws);
+        let mut children_hits = std::mem::replace(&mut self.ui.draw_hit_surfaces, parent_hits);
+        let child_hit_ranges = std::mem::replace(&mut self.ui.child_hit_ranges, prev_hit_ranges);
         let child_sizes = std::mem::replace(&mut self.ui.child_sizes, prev_child_sizes);
         let child_ranges = std::mem::replace(&mut self.ui.child_draw_ranges, prev_child_ranges);
         self.child_origins = std::mem::replace(&mut self.ui.child_origins, prev_child_origins);
@@ -311,6 +315,19 @@ impl<'u, 'a> StackBuilder<'u, 'a> {
                 offset_draw(draw, dx, dy);
             }
 
+            if let Some(&(hs, he)) = child_hit_ranges.get(i) {
+                let clip_rect = Rect::new(clip[0], clip[1], clip[2], clip[3]);
+                for h in &mut children_hits[hs..he] {
+                    if self.clip {
+                        h.clip_rect = crate::ui::intersect_rect_pair(h.clip_rect, clip_rect);
+                    }
+                    h.rect.origin.x += dx;
+                    h.rect.origin.y += dy;
+                    h.clip_rect.origin.x += dx;
+                    h.clip_rect.origin.y += dy;
+                }
+            }
+
             // Shift IDs recursively in layout cache
             if let Some(&(ids_start, ids_end)) = child_id_ranges.get(i) {
                 for j in ids_start..ids_end {
@@ -328,6 +345,34 @@ impl<'u, 'a> StackBuilder<'u, 'a> {
         }
 
         // Flush target draws and shifted children draws to the parent list
+        let my_blocks_pointer = self.is_overlay
+            || self
+                .style
+                .bg
+                .as_ref()
+                .is_some_and(crate::ui::bg_is_visible);
+        let my_layer = if self.is_overlay || !self.ui.skip_clip_stack.is_empty() {
+            1
+        } else {
+            0
+        };
+        let my_surface = crate::ui::HitSurface {
+            id,
+            z_index: self.ui.current_z_index,
+            layer: my_layer,
+            rect: Rect::new(ox, oy, w, h),
+            clip_rect: Rect::new(-100000.0, -100000.0, 2000000.0, 2000000.0),
+            subtree_count: 1 + children_hits.len(),
+            blocks_pointer: my_blocks_pointer,
+        };
+        if self.is_overlay {
+            self.ui.overlay_hit_surfaces.push(my_surface);
+            self.ui.overlay_hit_surfaces.extend(children_hits);
+        } else {
+            self.ui.draw_hit_surfaces.push(my_surface);
+            self.ui.draw_hit_surfaces.extend(children_hits);
+        }
+
         for draw in target_draws {
             if self.is_overlay {
                 self.ui.overlays.push(draw);
@@ -350,6 +395,7 @@ impl<'u, 'a> StackBuilder<'u, 'a> {
         self.ui.id_log.extend(child_ids_only);
 
         if !self.is_absolute {
+            self.ui.hit_recorded_by_container = true;
             self.ui.advance(adv_w, adv_h, advance_draw_start);
         }
     }

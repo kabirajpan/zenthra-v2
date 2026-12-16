@@ -31,19 +31,18 @@ impl ZentypePipeline {
         &self.inner.uniform_bind_group
     }
 
-    /// Generates raw GPU instance data for a shaped buffer at a specific position.
-    pub fn generate_instances(
+    /// Appends raw GPU instance data for a shaped buffer directly into `instances` (zero temp alloc).
+    pub fn generate_instances_into(
         &self,
         buffer: &crate::primitives::shaped_buffer::ShapedBuffer,
         atlas: &GlyphAtlas,
         pos: [f32; 2],
         options: &crate::types::options::TextOptions,
-    ) -> Vec<crate::types::glyph::GlyphInstance> {
-        // We pre-allocate space for backgrounds and glyphs
+        instances: &mut Vec<crate::types::glyph::GlyphInstance>,
+    ) {
         let has_highlight = options.highlight_color.map(|c| c.a > 0.0).unwrap_or(false);
-
         let bg_count = if has_highlight { 1 } else { 0 };
-        let mut instances = Vec::with_capacity(buffer.len() + bg_count);
+        instances.reserve(buffer.len() + bg_count);
 
         // --- 1. METRICS & ALIGNMENT ---
         let font_size = options.font_size;
@@ -156,7 +155,18 @@ impl ZentypePipeline {
                 }
             }
         }
+    }
 
+    /// Generates raw GPU instance data for a shaped buffer at a specific position.
+    pub fn generate_instances(
+        &self,
+        buffer: &crate::primitives::shaped_buffer::ShapedBuffer,
+        atlas: &GlyphAtlas,
+        pos: [f32; 2],
+        options: &crate::types::options::TextOptions,
+    ) -> Vec<crate::types::glyph::GlyphInstance> {
+        let mut instances = Vec::new();
+        self.generate_instances_into(buffer, atlas, pos, options, &mut instances);
         instances
     }
 

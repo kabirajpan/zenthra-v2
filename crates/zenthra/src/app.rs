@@ -249,7 +249,14 @@ impl App {
             std::collections::HashMap::new();
         let mut prev_active_overlays: Vec<zenthra_core::Id> = Vec::new();
         let mut prev_occlusion_ids: Vec<zenthra_core::Id> = Vec::new();
+        let mut prev_blocking_surfaces: Vec<zenthra_widgets::ui::BlockingSurface> = Vec::new();
+        let mut prev_paint_spans: std::collections::HashMap<
+            zenthra_core::Id,
+            zenthra_widgets::ui::PaintSpan,
+        > = std::collections::HashMap::new();
         let mut prev_modal_active: bool = false;
+        let mut is_touch_pointer = false;
+        let mut touch_down = false;
         let start_time = std::time::Instant::now();
 
         let fonts = std::mem::take(&mut self.fonts);
@@ -312,6 +319,7 @@ impl App {
                 for data in &font_data_list {
                     engine.font_system().lock().unwrap().db_mut().load_font_data(data.clone());
                 }
+                zenthra_text::defaults::cosmic_font::invalidate_shape_cache();
                 engine
             });
 
@@ -362,26 +370,63 @@ impl App {
 
             // Update persistent mouse pos from current frame events
             let mut ui_clicked = false;
-            let mut ui_right_clicked = false;
+                        #[allow(unused_mut)]
+                        let mut ui_right_clicked = false;
+            let frame_has_touch = frame.events.iter().any(|e| {
+                matches!(
+                    e,
+                    zenthra_platform::event::PlatformEvent::Touch { .. }
+                        | zenthra_platform::event::PlatformEvent::Tap { .. }
+                        | zenthra_platform::event::PlatformEvent::TouchScroll { .. }
+                        | zenthra_platform::event::PlatformEvent::PinchZoom { .. }
+                        | zenthra_platform::event::PlatformEvent::PinchPan { .. }
+                )
+            });
             for event in frame.events {
                 match event {
+                    zenthra_platform::event::PlatformEvent::Touch { phase, x, y, .. } => {
+                        is_touch_pointer = true;
+                        mouse_pos = (*x as f32 / sf, *y as f32 / sf);
+                        match phase {
+                            winit::event::TouchPhase::Started => {
+                                touch_down = true;
+                            }
+                            winit::event::TouchPhase::Moved => {
+                                touch_down = true;
+                            }
+                            winit::event::TouchPhase::Ended
+                            | winit::event::TouchPhase::Cancelled => {
+                                touch_down = false;
+                            }
+                        }
+                    }
                     zenthra_platform::event::PlatformEvent::MouseMoved { x, y } => {
+                        if !frame_has_touch {
+                            is_touch_pointer = false;
+                            touch_down = false;
+                        }
                         mouse_pos = (*x as f32 / sf, *y as f32 / sf);
                         if ui_mouse_down || active_drag.is_some() {
                             needs_redraw = true;
                         }
                     }
-                    zenthra_platform::event::PlatformEvent::MouseWheel { .. }
-                    | zenthra_platform::event::PlatformEvent::TouchScroll { .. } => {
+                    zenthra_platform::event::PlatformEvent::MouseWheel { .. } => {
+                        if !frame_has_touch {
+                            is_touch_pointer = false;
+                        }
                         needs_redraw = true;
                     }
-                    zenthra_platform::event::PlatformEvent::MouseButton { button, state } => {
-                        let was_down = ui_mouse_down;
+                    zenthra_platform::event::PlatformEvent::TouchScroll { .. } => {
+                        is_touch_pointer = true;
+                        needs_redraw = true;
+                    }
+                    zenthra_platform::event::PlatformEvent::MouseButton { button: _button, state } => {
+                        let _was_down = ui_mouse_down;
                         ui_mouse_down = *state == winit::event::ElementState::Pressed;
                         #[cfg(not(target_os = "android"))]
-                        if ui_mouse_down && !was_down {
+                        if ui_mouse_down && !_was_down {
                             ui_clicked = true;
-                            if *button == winit::event::MouseButton::Right {
+                            if *_button == winit::event::MouseButton::Right {
                                 ui_right_clicked = true;
                             }
                         }
@@ -450,7 +495,7 @@ impl App {
 
 
             {
-                let (draws, overlays) = {
+                let (next_blockers, next_spans, draws, overlays) = {
                     let mut ui = Ui::new(
                         logical_w as u32,
                         logical_h as u32,
@@ -479,6 +524,8 @@ impl App {
                     .with_active_overlays(prev_active_overlays.clone())
                     .with_prev_occlusion_ids(prev_occlusion_ids.clone())
                     .with_prev_modal_active(prev_modal_active)
+                    .with_hit_test_data(&prev_blocking_surfaces, &prev_paint_spans)
+                    .with_pointer_mode(is_touch_pointer, touch_down)
                     .with_gpu_capabilities(
                         frame.window.gpu.is_gl_or_downlevel,
                         frame.window.gpu.max_texture_dimension_2d,
@@ -535,6 +582,7 @@ impl App {
                     prev_active_overlays = ui.active_overlays.clone();
                     prev_occlusion_ids = std::mem::take(&mut ui.next_occlusion_ids);
                     prev_modal_active = next_modal_active;
+                    let (next_blockers, next_spans) = ui.finalize_hit_surfaces();
 
                     // Sort window overlays by z-index and append them to ui.overlays
                     ui.window_overlays.sort_by(|(id_a, _), (id_b, _)| {
@@ -572,8 +620,10 @@ impl App {
                     };
                     frame.window.winit_window.set_cursor(winit_cursor);
                     
-                    (ui.draws, ui.overlays)
+                    (next_blockers, next_spans, ui.draws, ui.overlays)
                 };
+                prev_blocking_surfaces = next_blockers;
+                prev_paint_spans = next_spans;
 
                 // Immediately load available local textures synchronously so continuous video/animation frames never drop
                 for cmd in draws.iter().chain(overlays.iter()) {
@@ -715,39 +765,41 @@ impl App {
                         a: 1.0,
                     }
                 };
-                {
-                    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Clear Pass"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: render_target_view,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(clear_color),
-                                store: wgpu::StoreOp::Store,
-                            },
-                            depth_slice: None,
-                        })],
-                        depth_stencil_attachment: None,
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                        multiview_mask: None,
-                    });
-                }
-
                 rp.prepare(&device, queue, width, height, &[]);
 
                 let mut rect_pool_cursor: usize = 0;
                 let mut image_pool_cursor: usize = 0;
+                let mut target_cleared = false;
 
-                // ── Ordered draw loop (handles BackdropBlur in-order) ──────────
-                // Batches rect/image/text commands as before, but flushes them before
-                // any BackdropBlur and runs the Kawase pass in between.
-                let flush_rects = |encoder: &mut wgpu::CommandEncoder,
-                                   dst: &wgpu::TextureView,
-                                   instances: &[zenthra_render::RectInstance],
-                                   rect_pool: &mut Vec<(wgpu::Buffer, u64)>,
-                                   pool_cursor: &mut usize| {
-                    if instances.is_empty() { return; }
+                enum UiPassOp {
+                    Rects {
+                        pool_idx: usize,
+                        byte_len: u64,
+                        count: u32,
+                    },
+                    Images {
+                        pool_idx: usize,
+                        bgs: Vec<std::sync::Arc<wgpu::BindGroup>>,
+                    },
+                    Text {
+                        slot_idx: usize,
+                        count: u32,
+                    },
+                }
+
+                let mut pending_ops: Vec<UiPassOp> = Vec::new();
+                let mut pending_rects: Vec<zenthra_render::RectInstance> = Vec::new();
+                let mut pending_images: Vec<(&zenthra_widgets::ui::ImageDraw, zenthra_render::ImageInstance)> = Vec::new();
+                let mut pending_texts: Vec<&zenthra_widgets::ui::TextDraw> = Vec::new();
+                let mut pending_overlay_rects: Vec<zenthra_render::RectInstance> = Vec::new();
+
+                let prepare_rects = |instances: &[zenthra_render::RectInstance],
+                                     rect_pool: &mut Vec<(wgpu::Buffer, u64)>,
+                                     pool_cursor: &mut usize,
+                                     ops: &mut Vec<UiPassOp>| {
+                    if instances.is_empty() {
+                        return;
+                    }
                     let bytes: &[u8] = bytemuck::cast_slice(instances);
                     let byte_len = bytes.len() as u64;
                     let needed = byte_len.max(256);
@@ -772,149 +824,196 @@ impl App {
                             cap,
                         );
                     }
-                    let (ref buf, _) = rect_pool[*pool_cursor];
+                    let pool_idx = *pool_cursor;
                     *pool_cursor += 1;
-                    queue.write_buffer(buf, 0, bytes);
-                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Rect Pass"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: dst,
-                            resolve_target: None,
-                            ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                            depth_slice: None,
-                        })],
-                        depth_stencil_attachment: None,
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                        multiview_mask: None,
+                    queue.write_buffer(&rect_pool[pool_idx].0, 0, bytes);
+                    ops.push(UiPassOp::Rects {
+                        pool_idx,
+                        byte_len,
+                        count: instances.len() as u32,
                     });
-                    pass.set_pipeline(&rp.pipeline);
-                    pass.set_bind_group(0, &rp.uniform_bg, &[]);
-                    pass.set_vertex_buffer(0, buf.slice(0..byte_len));
-                    pass.draw(0..6, 0..instances.len() as u32);
                 };
 
-                let mut process_commands = |encoder: &mut wgpu::CommandEncoder,
-                                        dst: &wgpu::TextureView,
-                                        cmds: &[DrawCommand]| {
-                    let mut pending_rects: Vec<zenthra_render::RectInstance> = Vec::new();
-                    let mut pending_images: Vec<(&zenthra_widgets::ui::ImageDraw, zenthra_render::ImageInstance)> = Vec::new();
-                    let mut pending_texts: Vec<&zenthra_widgets::ui::TextDraw> = Vec::new();
-                    let mut pending_overlay_rects: Vec<zenthra_render::RectInstance> = Vec::new();
-
-                    // Flush all accumulated batches in correct painter's order:
-                    // rects → images → text → overlay rects
-                    let mut flush_all = |encoder: &mut wgpu::CommandEncoder,
-                                     pending_rects: &mut Vec<zenthra_render::RectInstance>,
-                                     pending_images: &mut Vec<(&zenthra_widgets::ui::ImageDraw, zenthra_render::ImageInstance)>,
-                                     pending_texts: &mut Vec<&zenthra_widgets::ui::TextDraw>,
-                                     pending_overlay_rects: &mut Vec<zenthra_render::RectInstance>| {
-                        flush_rects(
-                            encoder,
-                            dst,
-                            pending_rects,
-                            &mut rect_vbuf_pool,
-                            &mut rect_pool_cursor,
-                        );
-                        pending_rects.clear();
-
-                        // Images (batched into a single pooled vertex buffer per flush)
-                        if !pending_images.is_empty() {
-                            let inst_stride = std::mem::size_of::<zenthra_render::ImageInstance>() as u64;
-                            let byte_len = (pending_images.len() as u64) * inst_stride;
-                            let needed = byte_len.max(256);
-                            if image_pool_cursor >= image_vbuf_pool.len() {
-                                let cap = needed.next_power_of_two();
-                                let buf = device.create_buffer(&wgpu::BufferDescriptor {
-                                    label: Some("Image Batch Pooled"),
-                                    size: cap,
-                                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                                    mapped_at_creation: false,
-                                });
-                                image_vbuf_pool.push((buf, cap));
-                            } else if image_vbuf_pool[image_pool_cursor].1 < needed {
-                                let cap = needed.next_power_of_two();
-                                image_vbuf_pool[image_pool_cursor] = (
-                                    device.create_buffer(&wgpu::BufferDescriptor {
-                                        label: Some("Image Batch Pooled"),
-                                        size: cap,
-                                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                                        mapped_at_creation: false,
-                                    }),
-                                    cap,
-                                );
-                            }
-                            let instances_cpu: Vec<zenthra_render::ImageInstance> =
-                                pending_images.iter().map(|(_, inst)| *inst).collect();
-                            let (ref buf, _) = image_vbuf_pool[image_pool_cursor];
-                            image_pool_cursor += 1;
-                            queue.write_buffer(buf, 0, bytemuck::cast_slice(&instances_cpu));
-
-                            {
-                                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                                    label: Some("Image Pass"),
-                                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                        view: dst,
-                                        resolve_target: None,
-                                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                                        depth_slice: None,
-                                    })],
-                                    depth_stencil_attachment: None,
-                                    timestamp_writes: None,
-                                    occlusion_query_set: None,
-                                    multiview_mask: None,
-                                });
-                                for (idx, (id_cmd, _)) in pending_images.iter().enumerate() {
-                                    let bg_opt = match &id_cmd.source {
-                                        zenthra_core::ImageSource::StreamRgba { slot_id, .. } => {
-                                            stream_textures.get(slot_id).map(|e| &e.1)
-                                        }
-                                        other => texture_cache.get(other).map(|e| &e.0),
-                                    };
-                                    if let Some(bg) = bg_opt {
+                let commit_ops = |encoder: &mut wgpu::CommandEncoder,
+                                  dst: &wgpu::TextureView,
+                                  ops: &mut Vec<UiPassOp>,
+                                  rect_pool: &[(wgpu::Buffer, u64)],
+                                  image_pool: &[(wgpu::Buffer, u64)],
+                                  engine: &Zentype,
+                                  target_cleared: &mut bool| {
+                    if ops.is_empty() && *target_cleared {
+                        return;
+                    }
+                    let load_op = if *target_cleared {
+                        wgpu::LoadOp::Load
+                    } else {
+                        *target_cleared = true;
+                        wgpu::LoadOp::Clear(clear_color)
+                    };
+                    {
+                        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("Zenthra Unified UI Pass"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: dst,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: load_op,
+                                    store: wgpu::StoreOp::Store,
+                                },
+                                depth_slice: None,
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        let inst_stride = std::mem::size_of::<zenthra_render::ImageInstance>() as u64;
+                        for op in ops.iter() {
+                            match op {
+                                UiPassOp::Rects {
+                                    pool_idx,
+                                    byte_len,
+                                    count,
+                                } => {
+                                    pass.set_pipeline(&rp.pipeline);
+                                    pass.set_bind_group(0, &rp.uniform_bg, &[]);
+                                    pass.set_vertex_buffer(0, rect_pool[*pool_idx].0.slice(0..*byte_len));
+                                    pass.draw(0..6, 0..*count);
+                                }
+                                UiPassOp::Images { pool_idx, bgs } => {
+                                    let buf = &image_pool[*pool_idx].0;
+                                    for (idx, bg) in bgs.iter().enumerate() {
                                         let off = (idx as u64) * inst_stride;
                                         ip.draw_slice(&mut pass, bg, buf.slice(off..off + inst_stride), 1);
                                     }
                                 }
+                                UiPassOp::Text { slot_idx, count } => {
+                                    engine.draw_slot(*slot_idx, *count, &mut pass);
+                                }
                             }
-                            pending_images.clear();
                         }
+                    }
+                    ops.clear();
+                };
 
-                        // Text
-                        if !pending_texts.is_empty() {
-                            for td in pending_texts.drain(..) {
-                                let mut opts = td.options.clone();
-                                opts.scale_factor = sf;
-                                opts.clip_rect = Some([td.clip[0]*sf, td.clip[1]*sf, td.clip[2]*sf, td.clip[3]*sf]);
-                                engine.draw(queue, &td.text, td.pos, &opts);
-                            }
-                            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                                label: Some("Text Pass"),
-                                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                    view: dst,
-                                    resolve_target: None,
-                                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                                    depth_slice: None,
-                                })],
-                                depth_stencil_attachment: None,
-                                timestamp_writes: None,
-                                occlusion_query_set: None,
-                                multiview_mask: None,
+                // Prepare accumulated Rect -> Image -> Text -> OverlayRect batches without ending RenderPass
+                let prepare_batches = |pending_rects: &mut Vec<zenthra_render::RectInstance>,
+                                       pending_images: &mut Vec<(&zenthra_widgets::ui::ImageDraw, zenthra_render::ImageInstance)>,
+                                       pending_texts: &mut Vec<&zenthra_widgets::ui::TextDraw>,
+                                       pending_overlay_rects: &mut Vec<zenthra_render::RectInstance>,
+                                       rect_pool: &mut Vec<(wgpu::Buffer, u64)>,
+                                       rect_cursor: &mut usize,
+                                       image_pool: &mut Vec<(wgpu::Buffer, u64)>,
+                                       image_cursor: &mut usize,
+                                       engine: &mut Zentype,
+                                       ops: &mut Vec<UiPassOp>| {
+                    prepare_rects(pending_rects, rect_pool, rect_cursor, ops);
+                    pending_rects.clear();
+
+                    if !pending_images.is_empty() {
+                        let inst_stride = std::mem::size_of::<zenthra_render::ImageInstance>() as u64;
+                        let byte_len = (pending_images.len() as u64) * inst_stride;
+                        let needed = byte_len.max(256);
+                        if *image_cursor >= image_pool.len() {
+                            let cap = needed.next_power_of_two();
+                            let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                                label: Some("Image Batch Pooled"),
+                                size: cap,
+                                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                                mapped_at_creation: false,
                             });
-                            engine.render_with_queue(queue, &mut pass);
+                            image_pool.push((buf, cap));
+                        } else if image_pool[*image_cursor].1 < needed {
+                            let cap = needed.next_power_of_two();
+                            image_pool[*image_cursor] = (
+                                device.create_buffer(&wgpu::BufferDescriptor {
+                                    label: Some("Image Batch Pooled"),
+                                    size: cap,
+                                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                                    mapped_at_creation: false,
+                                }),
+                                cap,
+                            );
                         }
+                        let mut instances_cpu: Vec<zenthra_render::ImageInstance> =
+                            Vec::with_capacity(pending_images.len());
+                        let mut bgs: Vec<std::sync::Arc<wgpu::BindGroup>> =
+                            Vec::with_capacity(pending_images.len());
+                        for (id_cmd, inst) in pending_images.drain(..) {
+                            let bg_opt = match &id_cmd.source {
+                                zenthra_core::ImageSource::StreamRgba { slot_id, .. } => {
+                                    stream_textures.get(slot_id).map(|e| std::sync::Arc::clone(&e.1))
+                                }
+                                other => texture_cache.get(other).map(|e| std::sync::Arc::clone(&e.0)),
+                            };
+                            if let Some(bg) = bg_opt {
+                                instances_cpu.push(inst);
+                                bgs.push(bg);
+                            }
+                        }
+                        if !instances_cpu.is_empty() {
+                            let pool_idx = *image_cursor;
+                            *image_cursor += 1;
+                            queue.write_buffer(
+                                &image_pool[pool_idx].0,
+                                0,
+                                bytemuck::cast_slice(&instances_cpu),
+                            );
+                            ops.push(UiPassOp::Images { pool_idx, bgs });
+                        }
+                    }
 
-                        // Overlay rects
-                        flush_rects(
-                            encoder,
-                            dst,
-                            pending_overlay_rects,
-                            &mut rect_vbuf_pool,
-                            &mut rect_pool_cursor,
-                        );
-                        pending_overlay_rects.clear();
-                    };
+                    if !pending_texts.is_empty() {
+                        for td in pending_texts.drain(..) {
+                            let mut opts = td.options.clone();
+                            opts.scale_factor = sf;
+                            opts.clip_rect = Some([td.clip[0]*sf, td.clip[1]*sf, td.clip[2]*sf, td.clip[3]*sf]);
+                            engine.queue_text(queue, &td.text, td.pos, &opts);
+                        }
+                        if let Some((slot_idx, count)) = engine.prepare_slot_with_queue(queue) {
+                            ops.push(UiPassOp::Text { slot_idx, count });
+                        }
+                    }
 
+                    prepare_rects(pending_overlay_rects, rect_pool, rect_cursor, ops);
+                    pending_overlay_rects.clear();
+                };
+
+                let text_overlaps_box = |rx: f32, ry: f32, rw: f32, rh: f32, pending_texts: &[&zenthra_widgets::ui::TextDraw]| -> bool {
+                    pending_texts.iter().any(|td| {
+                        if td.text.is_empty() || td.options.color.a <= 0.001 {
+                            return false;
+                        }
+                        let cx = td.clip[0] * sf;
+                        let cy = td.clip[1] * sf;
+                        let cw = td.clip[2] * sf;
+                        let ch = td.clip[3] * sf;
+                        if cw <= 0.0 || ch <= 0.0 {
+                            return false;
+                        }
+                        let tx = td.pos[0] * sf;
+                        let ty = td.pos[1] * sf;
+                        let font_sz = td.options.font_size * sf;
+                        let est_w = td.text.chars().count() as f32 * font_sz * 0.6;
+                        let max_w = td.options.max_width.map(|mw| mw * sf).unwrap_or(cw);
+                        let text_w = est_w.min(max_w).min(cw.max(font_sz));
+                        let text_h = (font_sz * 1.25).min(ch.max(font_sz));
+
+                        let text_min_x = tx.max(cx);
+                        let text_min_y = ty.max(cy);
+                        let text_max_x = (tx + text_w).min(cx + cw);
+                        let text_max_y = (ty + text_h).min(cy + ch);
+                        if text_max_x <= text_min_x || text_max_y <= text_min_y {
+                            return false;
+                        }
+                        rx < text_max_x && (rx + rw) > text_min_x && ry < text_max_y && (ry + rh) > text_min_y
+                    })
+                };
+
+                {
+                    let encoder = &mut encoder;
+                    let dst = render_target_view;
+                    for cmds in [draws.as_slice(), overlays.as_slice()] {
                     for cmd in cmds {
                         match cmd {
                             DrawCommand::Rect(rd) => {
@@ -933,42 +1032,16 @@ impl App {
                                     || (inst.border_width > 0.0 && inst.border_color[3] > 0.001)
                                     || (inst.shadow_blur > 0.0 && inst.shadow_color[3] > 0.001);
 
-                                if is_visible && !pending_texts.is_empty() {
-                                    let rx = inst.pos[0];
-                                    let ry = inst.pos[1];
-                                    let rw = inst.size[0];
-                                    let rh = inst.size[1];
-
-                                    let overlaps_text = pending_texts.iter().any(|td| {
-                                        let cx = td.clip[0] * sf;
-                                        let cy = td.clip[1] * sf;
-                                        let cw = td.clip[2] * sf;
-                                        let ch = td.clip[3] * sf;
-
-                                        let tx = td.pos[0] * sf;
-                                        let ty = td.pos[1] * sf;
-
-                                        let font_sz = td.options.font_size * sf;
-                                        let text_w = (td.text.len() as f32 * font_sz * 0.8).min(cw.max(font_sz));
-                                        let text_h = (font_sz * 1.5).min(ch.max(font_sz));
-
-                                        let text_min_x = tx.max(cx);
-                                        let text_min_y = ty.max(cy);
-                                        let text_max_x = (tx + text_w).min(cx + cw);
-                                        let text_max_y = (ty + text_h).min(cy + ch);
-
-                                        if text_max_x <= text_min_x || text_max_y <= text_min_y {
-                                            return false;
-                                        }
-
-                                        rx < text_max_x && (rx + rw) > text_min_x && ry < text_max_y && (ry + rh) > text_min_y
-                                    });
-
-                                    if overlaps_text {
-                                        flush_all(encoder,
-                                            &mut pending_rects, &mut pending_images,
-                                            &mut pending_texts, &mut pending_overlay_rects);
-                                    }
+                                if is_visible && !pending_texts.is_empty()
+                                    && text_overlaps_box(inst.pos[0], inst.pos[1], inst.size[0], inst.size[1], &pending_texts)
+                                {
+                                    prepare_batches(
+                                        &mut pending_rects, &mut pending_images,
+                                        &mut pending_texts, &mut pending_overlay_rects,
+                                        &mut rect_vbuf_pool, &mut rect_pool_cursor,
+                                        &mut image_vbuf_pool, &mut image_pool_cursor,
+                                        engine, &mut pending_ops,
+                                    );
                                 }
 
                                 pending_rects.push(inst);
@@ -987,35 +1060,16 @@ impl App {
                                         inst.clip_rect[0] *= sf; inst.clip_rect[1] *= sf;
                                         inst.clip_rect[2] *= sf; inst.clip_rect[3] *= sf;
 
-                                        if !pending_texts.is_empty() {
-                                            let rx = inst.pos[0];
-                                            let ry = inst.pos[1];
-                                            let rw = inst.size[0];
-                                            let rh = inst.size[1];
-                                            let overlaps_text = pending_texts.iter().any(|td| {
-                                                let cx = td.clip[0] * sf;
-                                                let cy = td.clip[1] * sf;
-                                                let cw = td.clip[2] * sf;
-                                                let ch = td.clip[3] * sf;
-                                                let tx = td.pos[0] * sf;
-                                                let ty = td.pos[1] * sf;
-                                                let font_sz = td.options.font_size * sf;
-                                                let text_w = (td.text.len() as f32 * font_sz * 0.8).min(cw.max(font_sz));
-                                                let text_h = (font_sz * 1.5).min(ch.max(font_sz));
-                                                let text_min_x = tx.max(cx);
-                                                let text_min_y = ty.max(cy);
-                                                let text_max_x = (tx + text_w).min(cx + cw);
-                                                let text_max_y = (ty + text_h).min(cy + ch);
-                                                if text_max_x <= text_min_x || text_max_y <= text_min_y {
-                                                    return false;
-                                                }
-                                                rx < text_max_x && (rx + rw) > text_min_x && ry < text_max_y && (ry + rh) > text_min_y
-                                            });
-                                            if overlaps_text {
-                                                flush_all(encoder,
-                                                    &mut pending_rects, &mut pending_images,
-                                                    &mut pending_texts, &mut pending_overlay_rects);
-                                            }
+                                        if !pending_texts.is_empty()
+                                            && text_overlaps_box(inst.pos[0], inst.pos[1], inst.size[0], inst.size[1], &pending_texts)
+                                        {
+                                            prepare_batches(
+                                                &mut pending_rects, &mut pending_images,
+                                                &mut pending_texts, &mut pending_overlay_rects,
+                                                &mut rect_vbuf_pool, &mut rect_pool_cursor,
+                                                &mut image_vbuf_pool, &mut image_pool_cursor,
+                                                engine, &mut pending_ops,
+                                            );
                                         }
                                         pending_images.push((id_cmd, inst));
                                     }
@@ -1085,42 +1139,16 @@ impl App {
                                          inst.clip_rect[0] *= sf; inst.clip_rect[1] *= sf;
                                          inst.clip_rect[2] *= sf; inst.clip_rect[3] *= sf;
 
-                                         if !pending_texts.is_empty() {
-                                             let rx = inst.pos[0];
-                                             let ry = inst.pos[1];
-                                             let rw = inst.size[0];
-                                             let rh = inst.size[1];
-
-                                             let overlaps_text = pending_texts.iter().any(|td| {
-                                                 let cx = td.clip[0] * sf;
-                                                 let cy = td.clip[1] * sf;
-                                                 let cw = td.clip[2] * sf;
-                                                 let ch = td.clip[3] * sf;
-
-                                                 let tx = td.pos[0] * sf;
-                                                 let ty = td.pos[1] * sf;
-
-                                                 let font_sz = td.options.font_size * sf;
-                                                 let text_w = (td.text.len() as f32 * font_sz * 0.8).min(cw.max(font_sz));
-                                                 let text_h = (font_sz * 1.5).min(ch.max(font_sz));
-
-                                                 let text_min_x = tx.max(cx);
-                                                 let text_min_y = ty.max(cy);
-                                                 let text_max_x = (tx + text_w).min(cx + cw);
-                                                 let text_max_y = (ty + text_h).min(cy + ch);
-
-                                                 if text_max_x <= text_min_x || text_max_y <= text_min_y {
-                                                     return false;
-                                                 }
-
-                                                 rx < text_max_x && (rx + rw) > text_min_x && ry < text_max_y && (ry + rh) > text_min_y
-                                             });
-
-                                             if overlaps_text {
-                                                 flush_all(encoder,
-                                                     &mut pending_rects, &mut pending_images,
-                                                     &mut pending_texts, &mut pending_overlay_rects);
-                                             }
+                                         if !pending_texts.is_empty()
+                                             && text_overlaps_box(inst.pos[0], inst.pos[1], inst.size[0], inst.size[1], &pending_texts)
+                                         {
+                                             prepare_batches(
+                                                 &mut pending_rects, &mut pending_images,
+                                                 &mut pending_texts, &mut pending_overlay_rects,
+                                                 &mut rect_vbuf_pool, &mut rect_pool_cursor,
+                                                 &mut image_vbuf_pool, &mut image_pool_cursor,
+                                                 engine, &mut pending_ops,
+                                             );
                                          }
 
                                          pending_images.push((id_cmd, inst));
@@ -1146,10 +1174,18 @@ impl App {
                                 };
                                 let bp = blur_pipeline.get_or_insert_with(|| BlurPipeline::new(&device, config.format));
                                 let blitp = blit_pipeline.get_or_insert_with(|| BlitPipeline::new(&device, config.format));
-                                // ── Flush everything drawn so far ─────────────
-                                flush_all(encoder,
+                                prepare_batches(
                                     &mut pending_rects, &mut pending_images,
-                                    &mut pending_texts, &mut pending_overlay_rects);
+                                    &mut pending_texts, &mut pending_overlay_rects,
+                                    &mut rect_vbuf_pool, &mut rect_pool_cursor,
+                                    &mut image_vbuf_pool, &mut image_pool_cursor,
+                                    engine, &mut pending_ops,
+                                );
+                                commit_ops(
+                                    encoder, dst, &mut pending_ops,
+                                    &rect_vbuf_pool, &image_vbuf_pool,
+                                    engine, &mut target_cleared,
+                                );
 
                                 // ── Execute cached Kawase pass: full_a → mips[0] ──
                                 let blurred_view = run_kawase_backdrop(
@@ -1196,9 +1232,18 @@ impl App {
                                 let bp = blur_pipeline.get_or_insert_with(|| BlurPipeline::new(&device, config.format));
                                 let blitp = blit_pipeline.get_or_insert_with(|| BlitPipeline::new(&device, config.format));
                                 // ── Flush everything drawn so far ─────────────
-                                flush_all(encoder,
+                                prepare_batches(
                                     &mut pending_rects, &mut pending_images,
-                                    &mut pending_texts, &mut pending_overlay_rects);
+                                    &mut pending_texts, &mut pending_overlay_rects,
+                                    &mut rect_vbuf_pool, &mut rect_pool_cursor,
+                                    &mut image_vbuf_pool, &mut image_pool_cursor,
+                                    engine, &mut pending_ops,
+                                );
+                                commit_ops(
+                                    encoder, dst, &mut pending_ops,
+                                    &rect_vbuf_pool, &image_vbuf_pool,
+                                    engine, &mut target_cleared,
+                                );
 
                                 // ── If blur_radius > 0.0, run Kawase blur ────
                                 let src_view = if cp.blur_radius > 0.0 {
@@ -1411,12 +1456,17 @@ impl App {
                                 }
                             }
                             DrawCommand::CustomRender(cr) => {
-                                flush_all(
-                                    encoder,
-                                    &mut pending_rects,
-                                    &mut pending_images,
-                                    &mut pending_texts,
-                                    &mut pending_overlay_rects,
+                                prepare_batches(
+                                    &mut pending_rects, &mut pending_images,
+                                    &mut pending_texts, &mut pending_overlay_rects,
+                                    &mut rect_vbuf_pool, &mut rect_pool_cursor,
+                                    &mut image_vbuf_pool, &mut image_pool_cursor,
+                                    engine, &mut pending_ops,
+                                );
+                                commit_ops(
+                                    encoder, dst, &mut pending_ops,
+                                    &rect_vbuf_pool, &image_vbuf_pool,
+                                    engine, &mut target_cleared,
                                 );
                                 if let Some(hook) = custom_renderers_map.get_mut(cr.renderer_id) {
                                     let vx = cr.rect[0] * sf;
@@ -1460,14 +1510,24 @@ impl App {
                         }
                     }
 
-                    // Final flush of any remaining batches
-                    flush_all(encoder,
+                    prepare_batches(
                         &mut pending_rects, &mut pending_images,
-                        &mut pending_texts, &mut pending_overlay_rects);
-                };
-
-                process_commands(&mut encoder, render_target_view, &draws);
-                process_commands(&mut encoder, render_target_view, &overlays);
+                        &mut pending_texts, &mut pending_overlay_rects,
+                        &mut rect_vbuf_pool, &mut rect_pool_cursor,
+                        &mut image_vbuf_pool, &mut image_pool_cursor,
+                        engine, &mut pending_ops,
+                    );
+                }
+                    commit_ops(
+                        encoder,
+                        dst,
+                        &mut pending_ops,
+                        &rect_vbuf_pool,
+                        &image_vbuf_pool,
+                        engine,
+                        &mut target_cleared,
+                    );
+                }
 
                 if let Some(s) = scratch_opt {
                     let blitp = blit_pipeline.get_or_insert_with(|| BlitPipeline::new(&device, config.format));

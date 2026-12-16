@@ -150,10 +150,12 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
         // ── 3. Scroll state ───────────────────────────────────────────────────
         let (mut scroll_x, mut scroll_y) = *ui.scroll_state.get(&id).unwrap_or(&(0.0, 0.0));
 
-        let is_hover = ui.mouse_x >= ox
+        let is_hover = ui.current_viewport.contains(zenthra_core::Point::new(ui.mouse_x, ui.mouse_y))
+            && ui.mouse_x >= ox
             && ui.mouse_x <= ox + viewport_w
             && ui.mouse_y >= oy
-            && ui.mouse_y <= oy + viewport_h;
+            && ui.mouse_y <= oy + viewport_h
+            && !ui.is_occluded(id, ui.mouse_x, ui.mouse_y);
 
         if is_hover {
             // Clone events to avoid borrow conflict
@@ -207,8 +209,10 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
         let prev_child_origins = std::mem::take(&mut ui.child_origins);
         let prev_id_ranges = std::mem::take(&mut ui.id_ranges);
         let prev_id_log = std::mem::take(&mut ui.id_log);
+        let prev_hit_ranges = std::mem::take(&mut ui.child_hit_ranges);
         // Swap out the parent draw list; we'll collect children separately
         let parent_draws = std::mem::take(&mut ui.draws);
+        let parent_hits = std::mem::take(&mut ui.draw_hit_surfaces);
 
         // ── 6. Render visible items at absolute (scroll-adjusted) positions ───
         for i in start_idx..end_idx {
@@ -230,21 +234,28 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
             ui.available_width = self.item_width;
 
             let draw_start = ui.draws.len();
+            let hit_start = ui.draw_hit_surfaces.len();
             f(ui, i);
 
             // Apply clip rect to every draw command this item produced
             for draw in &mut ui.draws[draw_start..] {
                 apply_clip(draw, clip);
             }
+            let clip_rect = zenthra_core::Rect::new(clip[0], clip[1], clip[2], clip[3]);
+            for h in &mut ui.draw_hit_surfaces[hit_start..] {
+                h.clip_rect = crate::ui::intersect_rect_pair(h.clip_rect, clip_rect);
+            }
 
             // Discard this item's layout tracking — we don't need it
             ui.child_sizes.clear();
             ui.child_draw_ranges.clear();
             ui.id_ranges.clear();
+            ui.child_hit_ranges.clear();
         }
 
         // Collect item draws, restore parent draw list
         let item_draws = std::mem::replace(&mut ui.draws, parent_draws);
+        let item_hits = std::mem::replace(&mut ui.draw_hit_surfaces, parent_hits);
 
         // Restore all parent layout state
         ui.direction = prev_dir;
@@ -263,9 +274,21 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
         ui.child_origins = prev_child_origins;
         ui.id_ranges = prev_id_ranges;
         ui.id_log = prev_id_log;
+        ui.child_hit_ranges = prev_hit_ranges;
 
         // ── 7. Flush draws: background → items → scrollbar ───────────────────
         let draw_start = ui.draws.len(); // for advance()
+        let my_surface = crate::ui::HitSurface {
+            id,
+            z_index: ui.current_z_index,
+            layer: ui.current_hit_layer(),
+            rect: zenthra_core::Rect::new(ox, oy, viewport_w, viewport_h),
+            clip_rect: zenthra_core::Rect::new(-100000.0, -100000.0, 2000000.0, 2000000.0),
+            subtree_count: 1 + item_hits.len(),
+            blocks_pointer: self.bg.is_some_and(|bg| bg.a > 0.001),
+        };
+        ui.draw_hit_surfaces.push(my_surface);
+        ui.draw_hit_surfaces.extend(item_hits);
 
         // Background
         if let Some(bg) = self.bg {
@@ -321,6 +344,7 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
         }
 
         // ── 8. Advance parent cursor ──────────────────────────────────────────
+        ui.hit_recorded_by_container = true;
         ui.advance(viewport_w, viewport_h, draw_start);
     }
 }

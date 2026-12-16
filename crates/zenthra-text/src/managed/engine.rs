@@ -82,6 +82,16 @@ impl Zentype {
 
     /// Prepares text for drawing in the current frame at the specified position.
     /// Returns the ShapedBuffer for interactivity.
+    pub fn queue_text(
+        &mut self,
+        queue: &wgpu::Queue,
+        text: &str,
+        pos: [f32; 2],
+        options: &TextOptions,
+    ) {
+        self.renderer.queue_text(queue, text, pos, options);
+    }
+
     pub fn draw(
         &mut self,
         queue: &wgpu::Queue,
@@ -142,6 +152,16 @@ impl Zentype {
     /// Resets per-frame pooled GPU buffers and resets the glyph atlas if needed.
     pub fn begin_frame(&mut self) {
         self.renderer.begin_frame();
+    }
+
+    /// Uploads queued text instances into a pooled GPU vertex buffer slot for deferred pass drawing.
+    pub fn prepare_slot_with_queue(&mut self, queue: &wgpu::Queue) -> Option<(usize, u32)> {
+        self.renderer.prepare_slot_with_queue(queue)
+    }
+
+    /// Draws a previously prepared text buffer slot inside an active RenderPass.
+    pub fn draw_slot<'a>(&'a self, slot_idx: usize, count: u32, rpass: &mut wgpu::RenderPass<'a>) {
+        self.renderer.draw_slot(slot_idx, count, rpass);
     }
 
     /// Renders all accumulated text instances using pooled GPU vertex buffers.

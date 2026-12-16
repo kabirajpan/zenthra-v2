@@ -328,6 +328,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         let prev_child_origins = std::mem::take(&mut self.ui.child_origins);
         let prev_id_ranges = std::mem::take(&mut self.ui.id_ranges);
         let prev_id_log = std::mem::take(&mut self.ui.id_log);
+        let prev_hit_ranges = std::mem::take(&mut self.ui.child_hit_ranges);
 
         let prev_max_x = self.ui.max_x;
         let prev_max_y = self.ui.max_y;
@@ -353,6 +354,8 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
 
         let avail_w = if let Some(w) = width {
             w - padding_left - padding_right - 2.0 * border_width
+        } else if self.scroll_x || prev_max_x >= 50_000.0 {
+            100_000.0
         } else {
             (prev_max_x - ox - padding_left - padding_right - 2.0 * border_width - margin_right)
                 .max(0.0)
@@ -368,7 +371,11 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
 
         // Important: If we are absolute, our internal boundary is NOT capped by prev_max_x.
         // This allows us to have a full width even at the edge of the screen.
-        self.ui.max_x = ox + padding_left + border_width + avail_w;
+        self.ui.max_x = if self.scroll_x || prev_max_x >= 50_000.0 {
+            100_000.0
+        } else {
+            ox + padding_left + border_width + avail_w
+        };
         self.ui.max_y = if self.scroll_y || prev_max_y >= 50_000.0 {
             100_000.0
         } else {
@@ -384,6 +391,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         ));
 
         let parent_draws = std::mem::take(&mut self.ui.draws);
+        let parent_hit_surfaces = std::mem::take(&mut self.ui.draw_hit_surfaces);
 
         // Update global offsets for children (for visibility/culling logic)
         let prev_global_ox = self.ui.offset_x;
@@ -481,6 +489,9 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         let child_ids_only = std::mem::replace(&mut self.ui.id_log, prev_id_log);
         let child_id_ranges = std::mem::replace(&mut self.ui.id_ranges, prev_id_ranges);
         self.children_draws = std::mem::replace(&mut self.ui.draws, parent_draws);
+        let mut children_hits =
+            std::mem::replace(&mut self.ui.draw_hit_surfaces, parent_hit_surfaces);
+        let child_hit_ranges = std::mem::replace(&mut self.ui.child_hit_ranges, prev_hit_ranges);
         self.child_sizes = std::mem::replace(&mut self.ui.child_sizes, prev_child_sizes);
         self.child_ranges = std::mem::replace(&mut self.ui.child_draw_ranges, prev_child_ranges);
         self.child_origins = std::mem::replace(&mut self.ui.child_origins, prev_child_origins);
@@ -555,6 +566,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
 
         let draw_start = self.ui.draws.len();
         let restore_z = self.ui.current_z_index;
+        let my_effective_z = self.z_index.unwrap_or(restore_z);
         if let Some(z) = self.z_index {
             self.ui.current_z_index = z;
         }
@@ -595,7 +607,10 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
             prev_viewport.contains(zenthra_core::Point::new(self.ui.mouse_x, self.ui.mouse_y))
         };
 
-        let raw_in_rect = mouse_in_parent
+        let raw_in_rect = actual_w > 0.0
+            && actual_h > 0.0
+            && !self.ui.hover_suppressed()
+            && mouse_in_parent
             && self
                 .ui
                 .mouse_in_rect(actual_ox, actual_oy, actual_w, actual_h);
@@ -660,8 +675,16 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                     .as_ref()
                     .map(|d| d.id == id)
                     .unwrap_or(true);
+            let scroll_target_hovered = actual_w > 0.0
+                && actual_h > 0.0
+                && mouse_in_parent
+                && self
+                    .ui
+                    .mouse_in_rect(actual_ox, actual_oy, actual_w, actual_h)
+                && !self.ui.is_occluded(id, self.ui.mouse_x, self.ui.mouse_y);
 
-            if raw_hover && can_scroll {
+            if scroll_target_hovered && can_scroll {
+                let mut any_scroll_consumed = false;
                 let mut events = std::mem::take(&mut self.ui.input_events);
                 events.retain(|event| {
                     let mut keep = true;
@@ -706,12 +729,16 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                         }
                         if consumed {
                             keep = false;
+                            any_scroll_consumed = true;
                             self.ui.needs_redraw = true;
                         }
                     }
                     keep
                 });
                 self.ui.input_events = events;
+                if any_scroll_consumed && self.ui.active_drag.is_none() {
+                    self.ui.active_widget_id = None;
+                }
             }
 
             sx = sx.clamp(0.0, max_sx);
@@ -797,6 +824,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         let push_overlay =
             self.is_overlay && !self.ui.skip_clip_stack.last().cloned().unwrap_or(false);
 
+        let has_backdrop_blur = filter_draw.is_some();
         if let Some(shader_id) = self.post_process_shader {
             let blur_radius = if let Some(ref filter) = self.backdrop_filter {
                 let mut r = 0.0;
@@ -836,6 +864,11 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         }
 
         // Background, Border & Shadow (Single source via BoxStyleExt)
+        let mut my_blocks_pointer = self.is_overlay
+            || self.interactive
+            || self.role == Some(zenthra_core::Role::Button)
+            || has_backdrop_blur
+            || self.post_process_shader.is_some();
         {
             let active_overrides = self.active_state.as_ref();
             let hover_overrides = self.hover_state.as_ref();
@@ -885,6 +918,10 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
             } else {
                 (self.style.bg.as_ref(), border_width, border_color, 1.0)
             };
+
+            if effective_bg.is_some_and(crate::ui::bg_is_visible) {
+                my_blocks_pointer = true;
+            }
 
             if let Some(rect_inst) = self.style.build_rect_styled(
                 ox,
@@ -936,6 +973,20 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
                 offset_draw(draw, final_dx, final_dy);
                 if self.scroll_x || self.scroll_y || actual_clip {
                     set_clip(draw, clip);
+                }
+            }
+
+            // Shift and clip HitSurfaces symmetrically with visual draws
+            if let Some(&(hs, he)) = child_hit_ranges.get(i) {
+                let clip_rect = zenthra_core::Rect::new(clip[0], clip[1], clip[2], clip[3]);
+                for hit in &mut children_hits[hs..he] {
+                    hit.rect.origin.x += final_dx;
+                    hit.rect.origin.y += final_dy;
+                    hit.clip_rect.origin.x += final_dx;
+                    hit.clip_rect.origin.y += final_dy;
+                    if self.scroll_x || self.scroll_y || actual_clip {
+                        hit.clip_rect = crate::ui::intersect_rect_pair(hit.clip_rect, clip_rect);
+                    }
                 }
             }
 
@@ -994,6 +1045,27 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         // Flush children draws to parent
         let push_overlay =
             self.is_overlay && !self.ui.skip_clip_stack.last().cloned().unwrap_or(false);
+        let my_hit_layer = if push_overlay || !self.ui.skip_clip_stack.is_empty() {
+            1
+        } else {
+            0
+        };
+        let my_surface = crate::ui::HitSurface {
+            id,
+            z_index: my_effective_z,
+            layer: my_hit_layer,
+            rect: zenthra_core::Rect::new(ox, oy, w, h),
+            clip_rect: zenthra_core::Rect::new(-100000.0, -100000.0, 2000000.0, 2000000.0),
+            subtree_count: 1 + children_hits.len(),
+            blocks_pointer: my_blocks_pointer,
+        };
+        if push_overlay {
+            self.ui.overlay_hit_surfaces.push(my_surface);
+            self.ui.overlay_hit_surfaces.extend(children_hits);
+        } else {
+            self.ui.draw_hit_surfaces.push(my_surface);
+            self.ui.draw_hit_surfaces.extend(children_hits);
+        }
         for draw in self.children_draws.drain(..) {
             if push_overlay {
                 self.ui.overlays.push(draw);
@@ -1160,6 +1232,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         self.ui.id_log.extend(child_ids_only);
 
         if !self.is_absolute {
+            self.ui.hit_recorded_by_container = true;
             self.ui.advance(
                 w + margin_left + margin_right,
                 h + margin_top + margin_bottom,
@@ -2238,5 +2311,161 @@ mod tests {
             &mut next_screen_layout_cache,
         );
         assert!(clicked, "button in floating modal above panel must remain clickable");
+    }
+
+    #[test]
+    fn horizontal_scroll_row_keeps_stable_position_and_unbounded_max_x() {
+        use zenthra_core::{Id, Rect};
+        use zenthra_platform::event::PlatformEvent;
+
+        let mut scroll_state = HashMap::new();
+        let mut cursor_state = HashMap::new();
+        let mut interaction_state = HashMap::new();
+        let mut layout_cache = HashMap::new();
+        let mut screen_layout_cache = HashMap::new();
+        let widget_window_map = HashMap::new();
+        let image_sizes = HashMap::new();
+
+        let run_bar_frame = |extra_prefix_containers: usize,
+                             events: Vec<PlatformEvent>,
+                             mouse: (f32, f32),
+                             mouse_down: bool,
+                             scroll_state: &mut HashMap<Id, (f32, f32)>,
+                             cursor_state: &mut HashMap<Id, usize>,
+                             interaction_state: &mut HashMap<Id, f32>,
+                             layout_cache: &mut HashMap<Id, (Rect, u64)>,
+                             screen_layout_cache: &mut HashMap<Id, Rect>| {
+            let mut next_layout_cache = HashMap::new();
+            let mut next_screen_layout_cache = HashMap::new();
+            let mut next_widget_window_map = HashMap::new();
+            let mut trailing_w = 0.0f32;
+            let bar_draws = {
+                let mut ui = Ui::new(
+                    240,
+                    200,
+                    1.0,
+                    None,
+                    events,
+                    None,
+                    mouse,
+                    mouse_down,
+                    scroll_state,
+                    cursor_state,
+                    interaction_state,
+                    None,
+                    None,
+                    false,
+                    false,
+                    0.0,
+                    layout_cache,
+                    &mut next_layout_cache,
+                    screen_layout_cache,
+                    &mut next_screen_layout_cache,
+                    &widget_window_map,
+                    &mut next_widget_window_map,
+                    &image_sizes,
+                );
+                for _ in 0..extra_prefix_containers {
+                    ui.container().width(10.0).height(10.0).show(|_| {});
+                }
+                ui.container()
+                    .id("hscroll_bar")
+                    .width(240.0)
+                    .height(48.0)
+                    .scroll_x(true)
+                    .row()
+                    .gap(6.0)
+                    .padding(0.0, 8.0, 0.0, 8.0)
+                    .show(|ui| {
+                        for idx in 0..6 {
+                            let is_last = idx == 5;
+                            ui.container()
+                                .id(format!("item_{idx}"))
+                                .interactive(true)
+                                .width(60.0)
+                                .height(40.0)
+                                .row()
+                                .show(|ui| {
+                                    if is_last {
+                                        ui.container()
+                                            .id("trailing_auto")
+                                            .width(24.0)
+                                            .height(14.0)
+                                            .show(|_| {});
+                                        trailing_w = ui.max_x - ui.cursor_x + 24.0;
+                                    }
+                                });
+                        }
+                    });
+                ui.draws
+            };
+            *layout_cache = next_layout_cache;
+            *screen_layout_cache = next_screen_layout_cache;
+            (bar_draws, trailing_w)
+        };
+
+        // Frame 0: initial layout
+        let (_, trailing_w) = run_bar_frame(
+            0,
+            Vec::new(),
+            (100.0, 30.0),
+            false,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            &mut layout_cache,
+            &mut screen_layout_cache,
+        );
+        assert!(
+            trailing_w >= 24.0,
+            "child past bar width must retain valid max_x headroom (got {trailing_w})"
+        );
+        let item0_id = Id::from_u64({
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            use std::hash::{Hash, Hasher};
+            "item_0".hash(&mut h);
+            h.finish()
+        });
+        let base_x = screen_layout_cache[&item0_id].origin.x;
+
+        // Frame 1: touch scroll left by 50dp
+        let (draws_scrolled, _) = run_bar_frame(
+            12,
+            vec![PlatformEvent::TouchScroll {
+                delta_x: -50.0,
+                delta_y: 0.0,
+            }],
+            (100.0, 30.0),
+            true,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            &mut layout_cache,
+            &mut screen_layout_cache,
+        );
+        let scrolled_x = screen_layout_cache[&item0_id].origin.x;
+        assert!(
+            (scrolled_x - (base_x - 50.0)).abs() < 0.01,
+            "TouchScroll should shift item_0 by -50.0 (base={base_x}, got={scrolled_x})"
+        );
+        assert!(draws_scrolled.len() >= 1);
+
+        // Frame 2: idle frame with different prefix id_counter count must NOT jump back
+        run_bar_frame(
+            1,
+            Vec::new(),
+            (100.0, 30.0),
+            true,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            &mut layout_cache,
+            &mut screen_layout_cache,
+        );
+        let steady_x = screen_layout_cache[&item0_id].origin.x;
+        assert!(
+            (steady_x - scrolled_x).abs() < 0.01,
+            "item_0 must stay at {scrolled_x} across frames, got {steady_x}"
+        );
     }
 }

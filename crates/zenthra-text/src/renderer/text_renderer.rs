@@ -72,6 +72,53 @@ impl TextRenderer {
         self.rasterizer = rasterizer;
     }
 
+    /// Appends glyph instances for `text` directly into the batch without returning a cloned `ShapedBuffer`.
+    pub fn queue_text(
+        &mut self,
+        queue: &wgpu::Queue,
+        text: &str,
+        pos: [f32; 2],
+        options: &TextOptions,
+    ) {
+        if text.is_empty() || options.color.a <= 0.001 {
+            return;
+        }
+        let buffer = self.prepare_text_arc(queue, text, options);
+        let y_offset = self.calculate_valign_offset(&buffer, pos, options);
+        let mut render_pos = pos;
+        render_pos[1] += y_offset;
+        self.pipeline.generate_instances_into(
+            &buffer,
+            &self.atlas,
+            render_pos,
+            options,
+            &mut self.instances,
+        );
+    }
+
+    fn prepare_text_arc(
+        &mut self,
+        queue: &wgpu::Queue,
+        text: &str,
+        options: &TextOptions,
+    ) -> std::sync::Arc<ShapedBuffer> {
+        let layout_width = options.max_width.unwrap_or(20000.0);
+        let layout_height = options.max_height.unwrap_or(20000.0);
+        self.font_provider
+            .set_layout_size(layout_width, layout_height);
+        let mut final_options = options.clone();
+        final_options.max_width = Some(layout_width);
+        let buffer = self.font_provider.shape_arc(text, &final_options);
+        for glyph in buffer.glyphs() {
+            if self.atlas.get(&glyph.key).is_none() {
+                if let Some(rasterized) = self.rasterizer.rasterize(glyph) {
+                    self.atlas.insert(queue, glyph.key, &rasterized);
+                }
+            }
+        }
+        buffer
+    }
+
     /// Prepares a string for rendering in the current frame at the specified position.
     /// This will shape the text and ensure all required glyphs are in the atlas.
     /// Returns the ShapedBuffer which can be used for hit-testing and interactivity.
@@ -82,45 +129,27 @@ impl TextRenderer {
         pos: [f32; 2],
         options: &TextOptions,
     ) -> ShapedBuffer {
-        // 1. Ensure the shaper knows the available width for alignment/wrapping
-        // Use a sufficiently large layout area to avoid clipping text that might scroll into view
         let layout_width = options.max_width.unwrap_or(20000.0);
-        let layout_height = options.max_height.unwrap_or(20000.0);
-
-        self.font_provider
-            .set_layout_size(layout_width, layout_height);
-
-        // --- Handle wrapping within the padded area ---
         let mut final_options = options.clone();
-        // Always enforce layout_width as the shaper boundary to respect padding
         final_options.max_width = Some(layout_width);
-
-        // 2. Shape text with the final bounding options
-        let buffer = self.font_provider.shape(text, &final_options);
-
-        // 3. Ensure glyphs are in atlas
-        for glyph in buffer.glyphs() {
-            if self.atlas.get(&glyph.key).is_none() {
-                // Rasterize on demand
-                if let Some(rasterized) = self.rasterizer.rasterize(glyph) {
-                    self.atlas.insert(queue, glyph.key, &rasterized);
-                }
-            }
-        }
+        let buffer = self.prepare_text_arc(queue, text, &final_options);
 
         // 4. Calculate vertical alignment offset
         let y_offset = self.calculate_valign_offset(&buffer, pos, &final_options);
 
-        // 5. Generate instances with the provided offset
+        // 5. Generate instances with the provided offset directly into self.instances
         let mut render_pos = pos;
         render_pos[1] += y_offset;
 
-        let mut new_instances =
-            self.pipeline
-                .generate_instances(&buffer, &self.atlas, render_pos, &final_options);
-        self.instances.append(&mut new_instances);
+        self.pipeline.generate_instances_into(
+            &buffer,
+            &self.atlas,
+            render_pos,
+            &final_options,
+            &mut self.instances,
+        );
 
-        buffer
+        (*buffer).clone()
     }
 
     /// Queues a single colored rectangle for rendering with optional clipping.
@@ -206,14 +235,11 @@ impl TextRenderer {
             .map(|(lx, ly)| [lx + pos[0], ly + pos[1] + y_offset + v_shift])
     }
 
-    /// Submits the accumulated text instances to the provided RenderPass using pooled GPU buffers.
-    pub fn render_with_queue<'a>(
-        &'a mut self,
-        queue: &wgpu::Queue,
-        rpass: &mut wgpu::RenderPass<'a>,
-    ) {
+    /// Uploads the accumulated text instances to a pooled vertex buffer slot and clears `self.instances`.
+    /// Returns `(slot_idx, instance_count)` for drawing via `draw_slot` inside an active `RenderPass`.
+    pub fn prepare_slot_with_queue(&mut self, queue: &wgpu::Queue) -> Option<(usize, u32)> {
         if self.instances.is_empty() {
-            return;
+            return None;
         }
 
         let bytes: &[u8] = bytemuck::cast_slice(&self.instances);
@@ -244,14 +270,36 @@ impl TextRenderer {
 
         let (ref buf, _) = self.vbuf_pool[slot_idx];
         queue.write_buffer(buf, 0, bytes);
+        let count = self.instances.len() as u32;
+        self.instances.clear();
+        Some((slot_idx, count))
+    }
 
+    /// Draws a previously prepared text buffer slot into the provided RenderPass.
+    pub fn draw_slot<'a>(&'a self, slot_idx: usize, count: u32, rpass: &mut wgpu::RenderPass<'a>) {
+        if count == 0 {
+            return;
+        }
+        let Some((ref buf, _)) = self.vbuf_pool.get(slot_idx) else {
+            return;
+        };
+        let byte_len = (count as u64) * (std::mem::size_of::<GlyphInstance>() as u64);
         rpass.set_pipeline(self.pipeline.pipeline());
         rpass.set_bind_group(0, self.pipeline.atlas_bind_group(), &[]);
         rpass.set_bind_group(1, self.pipeline.uniform_bind_group(), &[]);
         rpass.set_vertex_buffer(0, buf.slice(0..byte_len));
-        rpass.draw(0..4, 0..self.instances.len() as u32);
+        rpass.draw(0..4, 0..count);
+    }
 
-        self.instances.clear();
+    /// Submits the accumulated text instances to the provided RenderPass using pooled GPU buffers.
+    pub fn render_with_queue<'a>(
+        &'a mut self,
+        queue: &wgpu::Queue,
+        rpass: &mut wgpu::RenderPass<'a>,
+    ) {
+        if let Some((slot_idx, count)) = self.prepare_slot_with_queue(queue) {
+            self.draw_slot(slot_idx, count, rpass);
+        }
     }
 
     /// Submits the accumulated text instances to the provided RenderPass.

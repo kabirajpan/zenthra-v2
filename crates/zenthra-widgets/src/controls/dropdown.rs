@@ -589,6 +589,15 @@ impl<'u, 'a, 'b, T: PartialEq + Clone + ToString> DropdownBuilder<'u, 'a, 'b, T>
             }
 
             // Menu Background
+            self.ui.overlay_hit_surfaces.push(crate::ui::HitSurface {
+                id: self.id,
+                z_index: self.ui.current_z_index.max(30.0),
+                layer: 1,
+                rect: Rect::new(menu_ox, menu_oy, width, menu_h),
+                clip_rect: Rect::new(-100000.0, -100000.0, 2000000.0, 2000000.0),
+                subtree_count: 1,
+                blocks_pointer: true,
+            });
             let (menu_c1, menu_c2, _c3, _c4, menu_params, _stops, _) =
                 crate::style_ext::resolve_background(&self.menu_style.bg);
             let menu_bc = self.menu_style.border_color().unwrap_or(Color::TRANSPARENT);
@@ -635,7 +644,8 @@ impl<'u, 'a, 'b, T: PartialEq + Clone + ToString> DropdownBuilder<'u, 'a, 'b, T>
                     break;
                 }
 
-                let item_hovered = self.ui.mouse_in_rect(menu_ox, item_oy, width, item_h);
+                let item_hovered =
+                    !self.ui.hover_suppressed() && self.ui.mouse_in_rect(menu_ox, item_oy, width, item_h);
 
                 if !just_opened && item_hovered && self.ui.clicked {
                     *self.selected = opt.clone();

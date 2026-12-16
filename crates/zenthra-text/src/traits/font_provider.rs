@@ -9,6 +9,11 @@ pub trait FontProvider: Send + Sync {
     /// This handles layout, wrapping, and alignment internally.
     fn shape(&mut self, text: &str, options: &TextOptions) -> ShapedBuffer;
 
+    /// Shared immutable variant to avoid cloning `ShapedBuffer` vectors on cache hits.
+    fn shape_arc(&mut self, text: &str, options: &TextOptions) -> std::sync::Arc<ShapedBuffer> {
+        std::sync::Arc::new(self.shape(text, options))
+    }
+
     /// Loads a font from raw byte data.
     fn load_font(&mut self, data: Vec<u8>);
 

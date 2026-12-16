@@ -276,6 +276,7 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
 
         // Capture start length of overlays
         let start_len = self.ui.overlays.len();
+        let hit_start_len = self.ui.overlay_hit_surfaces.len();
 
         let is_open = self.is_open;
         let pos = self.pos;
@@ -305,6 +306,15 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
         ui.overlay(|ui| {
             // Draw modal backdrop if modal
             if modal {
+                ui.record_hit_surface(crate::ui::HitSurface {
+                    id,
+                    z_index: ui.interaction_state.get(&z_key).copied().unwrap_or(20.0) - 0.1,
+                    layer: 2,
+                    rect: zenthra_core::Rect::new(0.0, 0.0, ui.width, ui.height),
+                    clip_rect: zenthra_core::Rect::new(-100000.0, -100000.0, 2000000.0, 2000000.0),
+                    subtree_count: 1,
+                    blocks_pointer: true,
+                });
                 ui.draws
                     .push(crate::ui::DrawCommand::Rect(crate::ui::RectDraw {
                         instance: zenthra_render::RectInstance {
@@ -501,6 +511,11 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
             }
         }
         ui.window_overlays.push((id, window_cmds));
+        let mut win_hits = ui.overlay_hit_surfaces.drain(hit_start_len..).collect::<Vec<_>>();
+        for h in &mut win_hits {
+            h.layer = 2;
+        }
+        ui.window_overlay_hit_surfaces.push((id, win_hits));
         ui.current_window_id = prev_win_id;
         ui.active_overlay_stack.pop();
 

@@ -107,6 +107,55 @@ pub struct ScrollDrag {
     pub start_scroll: f32,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct HitSurface {
+    pub id: Id,
+    pub z_index: f32,
+    /// 0 = draws, 1 = overlays, 2 = window_overlays
+    pub layer: u8,
+    pub rect: Rect,
+    pub clip_rect: Rect,
+    /// Number of HitSurface items in this node's subtree (1 for leaf, 1 + children for Container/Stack).
+    pub subtree_count: usize,
+    /// True if this surface visually covers pixels / blocks pointers below it.
+    pub blocks_pointer: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct BlockingSurface {
+    pub id: Id,
+    pub z_index: f32,
+    pub layer: u8,
+    pub order: usize,
+    /// Exact clipped screen rect (`rect ∩ clip_rect`) with width > 0 && height > 0.
+    pub rect: Rect,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct PaintSpan {
+    pub z_index: f32,
+    pub layer: u8,
+    pub end_order: usize,
+}
+
+#[inline]
+pub(crate) fn intersect_rect_pair(a: Rect, b: Rect) -> Rect {
+    let x0 = a.origin.x.max(b.origin.x);
+    let y0 = a.origin.y.max(b.origin.y);
+    let x1 = (a.origin.x + a.size.width).min(b.origin.x + b.size.width);
+    let y1 = (a.origin.y + a.size.height).min(b.origin.y + b.size.height);
+    Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+}
+
+#[inline]
+pub(crate) fn bg_is_visible(bg: &zenthra_core::Background) -> bool {
+    match bg {
+        zenthra_core::Background::None => false,
+        zenthra_core::Background::Solid(c) => c.a > 0.001,
+        zenthra_core::Background::Gradient(_) => true,
+    }
+}
+
 pub struct Ui<'a> {
     pub width: f32,
     pub height: f32,
@@ -185,6 +234,16 @@ pub struct Ui<'a> {
     pub disable_backdrop_blur: bool,
     pub gpu_is_downlevel: bool,
     pub gpu_max_tex_2d: u32,
+    pub draw_hit_surfaces: Vec<HitSurface>,
+    pub overlay_hit_surfaces: Vec<HitSurface>,
+    pub deferred_overlay_hits: Vec<HitSurface>,
+    pub window_overlay_hit_surfaces: Vec<(Id, Vec<HitSurface>)>,
+    pub child_hit_ranges: Vec<(usize, usize)>,
+    pub hit_recorded_by_container: bool,
+    pub prev_blocking_surfaces: &'a [BlockingSurface],
+    pub prev_paint_spans: Option<&'a std::collections::HashMap<Id, PaintSpan>>,
+    pub is_touch_pointer: bool,
+    pub touch_down: bool,
 }
 
 static SYSTEM_CLIPBOARD_GET: std::sync::OnceLock<fn() -> Option<String>> = std::sync::OnceLock::new();
@@ -436,7 +495,123 @@ impl<'a> Ui<'a> {
             disable_backdrop_blur: false,
             gpu_is_downlevel: false,
             gpu_max_tex_2d: 8192,
+            draw_hit_surfaces: Vec::new(),
+            overlay_hit_surfaces: Vec::new(),
+            deferred_overlay_hits: Vec::new(),
+            window_overlay_hit_surfaces: Vec::new(),
+            child_hit_ranges: Vec::new(),
+            hit_recorded_by_container: false,
+            prev_blocking_surfaces: &[],
+            prev_paint_spans: None,
+            is_touch_pointer: false,
+            touch_down: false,
         }
+    }
+
+    pub fn with_pointer_mode(mut self, is_touch: bool, touch_down: bool) -> Self {
+        self.is_touch_pointer = is_touch;
+        self.touch_down = touch_down;
+        self
+    }
+
+    #[inline]
+    pub fn hover_suppressed(&self) -> bool {
+        self.is_touch_pointer && !self.touch_down && !self.clicked && self.active_drag.is_none()
+    }
+
+    pub fn with_hit_test_data(
+        mut self,
+        blocking_surfaces: &'a [BlockingSurface],
+        paint_spans: &'a std::collections::HashMap<Id, PaintSpan>,
+    ) -> Self {
+        self.prev_blocking_surfaces = blocking_surfaces;
+        self.prev_paint_spans = Some(paint_spans);
+        self
+    }
+
+    #[inline]
+    pub fn current_hit_layer(&self) -> u8 {
+        if !self.skip_clip_stack.is_empty() {
+            1
+        } else {
+            0
+        }
+    }
+
+    pub fn record_hit_surface(&mut self, surface: HitSurface) {
+        self.draw_hit_surfaces.push(surface);
+    }
+
+    /// Finalizes this frame's rendered `HitSurface`s into exact clipped blocking rects
+    /// and subtree spans in true paint order (`draws` -> `overlays` -> sorted `window_overlays`).
+    pub fn finalize_hit_surfaces(
+        &self,
+    ) -> (
+        Vec<BlockingSurface>,
+        std::collections::HashMap<Id, PaintSpan>,
+    ) {
+        let mut blockers = Vec::new();
+        let mut spans: std::collections::HashMap<Id, PaintSpan> =
+            std::collections::HashMap::new();
+        let mut order: usize = 0;
+
+        let mut push_slice = |slice: &[HitSurface], layer_override: Option<u8>| {
+            for s in slice {
+                let layer = layer_override.unwrap_or(s.layer);
+                let end_order = order + s.subtree_count.max(1);
+                spans
+                    .entry(s.id)
+                    .and_modify(|existing| {
+                        if layer > existing.layer
+                            || (layer == existing.layer && s.z_index > existing.z_index)
+                            || (layer == existing.layer
+                                && (s.z_index - existing.z_index).abs() < 0.001
+                                && end_order > existing.end_order)
+                        {
+                            *existing = PaintSpan {
+                                z_index: s.z_index,
+                                layer,
+                                end_order,
+                            };
+                        }
+                    })
+                    .or_insert(PaintSpan {
+                        z_index: s.z_index,
+                        layer,
+                        end_order,
+                    });
+
+                if s.blocks_pointer {
+                    let vis = intersect_rect_pair(s.rect, s.clip_rect);
+                    if vis.size.width > 0.0 && vis.size.height > 0.0 {
+                        blockers.push(BlockingSurface {
+                            id: s.id,
+                            z_index: s.z_index,
+                            layer,
+                            order,
+                            rect: vis,
+                        });
+                    }
+                }
+                order += 1;
+            }
+        };
+
+        push_slice(&self.draw_hit_surfaces, Some(0));
+        push_slice(&self.overlay_hit_surfaces, Some(1));
+
+        let mut sorted_win: Vec<&(Id, Vec<HitSurface>)> =
+            self.window_overlay_hit_surfaces.iter().collect();
+        sorted_win.sort_by(|(id_a, _), (id_b, _)| {
+            let z_a = self.interaction_state.get(&z_key(*id_a)).copied().unwrap_or(0.0);
+            let z_b = self.interaction_state.get(&z_key(*id_b)).copied().unwrap_or(0.0);
+            z_a.partial_cmp(&z_b).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        for (_, hits) in sorted_win {
+            push_slice(hits, Some(2));
+        }
+
+        (blockers, spans)
     }
 
     pub fn with_gpu_capabilities(mut self, is_downlevel: bool, max_tex_2d: u32) -> Self {
@@ -716,6 +891,7 @@ impl<'a> Ui<'a> {
                 return true;
             }
         }
+
         false
     }
 
@@ -922,6 +1098,34 @@ impl<'a> Ui<'a> {
             }
         }
 
+        if !self.prev_blocking_surfaces.is_empty() {
+            let our_span = self.prev_paint_spans.and_then(|m| m.get(&id));
+            let (span_z, span_layer, span_end) = if let Some(s) = our_span {
+                (s.z_index, s.layer, s.end_order)
+            } else {
+                (our_z, self.current_hit_layer(), usize::MAX)
+            };
+            for b in self.prev_blocking_surfaces.iter().rev() {
+                if b.id == id {
+                    continue;
+                }
+                let strictly_above = b.z_index > span_z + 0.0005
+                    || ((b.z_index - span_z).abs() <= 0.0005
+                        && (b.layer > span_layer
+                            || (b.layer == span_layer && b.order >= span_end)));
+                if !strictly_above {
+                    continue;
+                }
+                if x >= b.rect.origin.x
+                    && x <= b.rect.origin.x + b.rect.size.width
+                    && y >= b.rect.origin.y
+                    && y <= b.rect.origin.y + b.rect.size.height
+                {
+                    return true;
+                }
+            }
+        }
+
         false
     }
 
@@ -992,6 +1196,18 @@ impl<'a> Ui<'a> {
                 }
             }
         }
+
+        for b in self.prev_blocking_surfaces.iter().rev() {
+            if (b.layer >= 1 || b.z_index > 0.001)
+                && x >= b.rect.origin.x
+                && x <= b.rect.origin.x + b.rect.size.width
+                && y >= b.rect.origin.y
+                && y <= b.rect.origin.y + b.rect.size.height
+            {
+                return true;
+            }
+        }
+
         false
     }
 
@@ -1122,60 +1338,9 @@ impl<'a> Ui<'a> {
         fallback_h: f32,
     ) -> bool {
         // Pointer capture check: if another widget holds capture, this widget is NOT hovered.
-        if let Some(active) = self.active_widget_id {
-            if active != id {
-                return false;
-            }
-        }
-        if let Some(drag) = &self.active_drag {
-            if drag.id != id {
-                return false;
-            }
-        }
-        if !self
-            .current_viewport
-            .contains(zenthra_core::Point::new(self.mouse_x, self.mouse_y))
-        {
+        if self.hover_suppressed() {
             return false;
         }
-
-        let is_in = if let Some(screen_rect) = self.screen_layout_cache.get(&id) {
-            self.mouse_in_rect(
-                screen_rect.origin.x,
-                screen_rect.origin.y,
-                screen_rect.size.width,
-                screen_rect.size.height,
-            )
-        } else if let Some((rect, _)) = self.get_recorded_layout(id) {
-            self.mouse_in_rect(
-                rect.origin.x + self.offset_x,
-                rect.origin.y + self.offset_y,
-                rect.size.width,
-                rect.size.height,
-            )
-        } else if fallback_w > 0.0 && fallback_h > 0.0 {
-            self.mouse_in_rect(fallback_x, fallback_y, fallback_w, fallback_h)
-        } else {
-            false
-        };
-        if !is_in {
-            return false;
-        }
-        self.can_interact(id) && !self.is_occluded(id, self.mouse_x, self.mouse_y)
-    }
-
-    /// Hit-tests a widget with a minimum interactive touch target (e.g., 44dp or 48dp on mobile).
-    /// If the widget's visual bounds are smaller than `min_size`, the hit box expands outward
-    /// symmetrically so small checkboxes, toggles, and icon buttons are easy to tap with fingers.
-    pub fn is_hovered_min(
-        &self,
-        id: Id,
-        fallback_x: f32,
-        fallback_y: f32,
-        fallback_w: f32,
-        fallback_h: f32,
-        min_size: f32,
-    ) -> bool {
         if let Some(active) = self.active_widget_id {
             if active != id {
                 return false;
@@ -1210,14 +1375,96 @@ impl<'a> Ui<'a> {
         } else {
             (fallback_x, fallback_y, fallback_w, fallback_h)
         };
-        let clipped_out = ww > 0.0
-            && wh > 0.0
-            && (wx + ww <= self.current_viewport.origin.x
-                || wx >= self.current_viewport.origin.x + self.current_viewport.size.width
-                || wy + wh <= self.current_viewport.origin.y
-                || wy >= self.current_viewport.origin.y + self.current_viewport.size.height);
-        let is_in = if !clipped_out && ww > 0.0 && wh > 0.0 {
-            self.mouse_in_rect_min(wx, wy, ww, wh, min_size)
+        let vp_x0 = self.current_viewport.origin.x;
+        let vp_y0 = self.current_viewport.origin.y;
+        let vp_x1 = vp_x0 + self.current_viewport.size.width;
+        let vp_y1 = vp_y0 + self.current_viewport.size.height;
+        let vis_x0 = wx.max(vp_x0);
+        let vis_y0 = wy.max(vp_y0);
+        let vis_x1 = (wx + ww).min(vp_x1);
+        let vis_y1 = (wy + wh).min(vp_y1);
+        let is_in = if ww > 0.0 && wh > 0.0 && vis_x1 > vis_x0 && vis_y1 > vis_y0 {
+            self.mouse_x >= vis_x0
+                && self.mouse_x <= vis_x1
+                && self.mouse_y >= vis_y0
+                && self.mouse_y <= vis_y1
+        } else {
+            false
+        };
+        if !is_in {
+            return false;
+        }
+        self.can_interact(id) && !self.is_occluded(id, self.mouse_x, self.mouse_y)
+    }
+
+    /// Hit-tests a widget with a minimum interactive touch target (e.g., 44dp or 48dp on mobile).
+    /// If the widget's visual bounds are smaller than `min_size`, the hit box expands outward
+    /// symmetrically so small checkboxes, toggles, and icon buttons are easy to tap with fingers.
+    pub fn is_hovered_min(
+        &self,
+        id: Id,
+        fallback_x: f32,
+        fallback_y: f32,
+        fallback_w: f32,
+        fallback_h: f32,
+        min_size: f32,
+    ) -> bool {
+        if self.hover_suppressed() {
+            return false;
+        }
+        if let Some(active) = self.active_widget_id {
+            if active != id {
+                return false;
+            }
+        }
+        if let Some(drag) = &self.active_drag {
+            if drag.id != id {
+                return false;
+            }
+        }
+        if !self
+            .current_viewport
+            .contains(zenthra_core::Point::new(self.mouse_x, self.mouse_y))
+        {
+            return false;
+        }
+
+        let (wx, wy, ww, wh) = if let Some(screen_rect) = self.screen_layout_cache.get(&id) {
+            (
+                screen_rect.origin.x,
+                screen_rect.origin.y,
+                screen_rect.size.width,
+                screen_rect.size.height,
+            )
+        } else if let Some((rect, _)) = self.get_recorded_layout(id) {
+            (
+                rect.origin.x + self.offset_x,
+                rect.origin.y + self.offset_y,
+                rect.size.width,
+                rect.size.height,
+            )
+        } else {
+            (fallback_x, fallback_y, fallback_w, fallback_h)
+        };
+        let vp_x0 = self.current_viewport.origin.x;
+        let vp_y0 = self.current_viewport.origin.y;
+        let vp_x1 = vp_x0 + self.current_viewport.size.width;
+        let vp_y1 = vp_y0 + self.current_viewport.size.height;
+        let vis_x0 = wx.max(vp_x0);
+        let vis_y0 = wy.max(vp_y0);
+        let vis_x1 = (wx + ww).min(vp_x1);
+        let vis_y1 = (wy + wh).min(vp_y1);
+        let is_in = if ww > 0.0 && wh > 0.0 && (vis_x1 - vis_x0) >= 2.0 && (vis_y1 - vis_y0) >= 2.0 {
+            let pad_x = if ww < min_size { (min_size - ww) * 0.5 } else { 0.0 };
+            let pad_y = if wh < min_size { (min_size - wh) * 0.5 } else { 0.0 };
+            let hit_x0 = (wx - pad_x).max(vp_x0);
+            let hit_y0 = (wy - pad_y).max(vp_y0);
+            let hit_x1 = (wx + ww + pad_x).min(vp_x1);
+            let hit_y1 = (wy + wh + pad_y).min(vp_y1);
+            self.mouse_x >= hit_x0
+                && self.mouse_x <= hit_x1
+                && self.mouse_y >= hit_y0
+                && self.mouse_y <= hit_y1
         } else {
             false
         };
@@ -1272,14 +1519,18 @@ impl<'a> Ui<'a> {
         let saved_offset_x = self.offset_x;
         let saved_offset_y = self.offset_y;
 
-        let saved_draws = if already_swapped {
+        let (saved_draws, saved_hits) = if already_swapped {
             // Isolate nested overlay draws from enclosing clipped/scrolled containers so
             // floating modals/dropdowns inside panels are never cut off by parent clips.
-            Some(std::mem::take(&mut self.draws))
+            (
+                Some(std::mem::take(&mut self.draws)),
+                Some(std::mem::take(&mut self.draw_hit_surfaces)),
+            )
         } else {
             // Swap draws and overlays so that any pushes to self.draws go to self.overlays
             std::mem::swap(&mut self.draws, &mut self.overlays);
-            None
+            std::mem::swap(&mut self.draw_hit_surfaces, &mut self.overlay_hit_surfaces);
+            (None, None)
         };
 
         self.skip_clip_stack.push(true);
@@ -1304,11 +1555,30 @@ impl<'a> Ui<'a> {
                 }
             }
             self.deferred_overlays.append(&mut nested);
+
+            if let Some(prev_hits) = saved_hits {
+                let mut nested_hits = std::mem::replace(&mut self.draw_hit_surfaces, prev_hits);
+                for h in &mut nested_hits {
+                    h.layer = 1;
+                    if saved_offset_x != 0.0 || saved_offset_y != 0.0 {
+                        h.rect.origin.x += saved_offset_x;
+                        h.rect.origin.y += saved_offset_y;
+                        h.clip_rect.origin.x += saved_offset_x;
+                        h.clip_rect.origin.y += saved_offset_y;
+                    }
+                }
+                self.deferred_overlay_hits.append(&mut nested_hits);
+            }
         } else {
             // Swap back to restore self.draws and commit new draws to self.overlays
             std::mem::swap(&mut self.draws, &mut self.overlays);
+            std::mem::swap(&mut self.draw_hit_surfaces, &mut self.overlay_hit_surfaces);
             if !self.deferred_overlays.is_empty() {
                 self.overlays.append(&mut self.deferred_overlays);
+            }
+            if !self.deferred_overlay_hits.is_empty() {
+                self.overlay_hit_surfaces
+                    .append(&mut self.deferred_overlay_hits);
             }
         }
     }
@@ -1648,6 +1918,118 @@ impl<'a> Ui<'a> {
         let id_start = self.id_ranges.last().map(|(_, end)| *end).unwrap_or(0);
         let id_end = self.id_log.len();
         self.id_ranges.push((id_start, id_end));
+
+        let hit_start = self.child_hit_ranges.last().map(|(_, end)| *end).unwrap_or(0);
+        if self.hit_recorded_by_container {
+            self.hit_recorded_by_container = false;
+        } else {
+            let mut vis_rect: Option<Rect> = None;
+            let mut vis_clip = Rect::new(-100000.0, -100000.0, 2000000.0, 2000000.0);
+            let mut has_visible_paint = false;
+            if draw_start < draw_end {
+                for cmd in &self.draws[draw_start..draw_end] {
+                    let (cmd_rect, cmd_clip, visible) = match cmd {
+                        DrawCommand::Rect(r) => (
+                            Rect::new(
+                                r.instance.pos[0],
+                                r.instance.pos[1],
+                                r.instance.size[0],
+                                r.instance.size[1],
+                            ),
+                            Rect::new(
+                                r.instance.clip_rect[0],
+                                r.instance.clip_rect[1],
+                                r.instance.clip_rect[2],
+                                r.instance.clip_rect[3],
+                            ),
+                            r.instance.color[3] > 0.001,
+                        ),
+                        DrawCommand::Image(i) => (
+                            Rect::new(
+                                i.instance.pos[0],
+                                i.instance.pos[1],
+                                i.instance.size[0],
+                                i.instance.size[1],
+                            ),
+                            Rect::new(
+                                i.instance.clip_rect[0],
+                                i.instance.clip_rect[1],
+                                i.instance.clip_rect[2],
+                                i.instance.clip_rect[3],
+                            ),
+                            i.instance.opacity > 0.001,
+                        ),
+                        DrawCommand::BackdropBlur(b) => (
+                            Rect::new(b.x, b.y, b.width, b.height),
+                            Rect::new(b.clip_rect[0], b.clip_rect[1], b.clip_rect[2], b.clip_rect[3]),
+                            b.opacity > 0.001,
+                        ),
+                        DrawCommand::CustomPostProcess(b) => (
+                            Rect::new(b.x, b.y, b.width, b.height),
+                            Rect::new(b.clip_rect[0], b.clip_rect[1], b.clip_rect[2], b.clip_rect[3]),
+                            true,
+                        ),
+                        DrawCommand::CustomRender(c) => (
+                            Rect::new(c.rect[0], c.rect[1], c.rect[2], c.rect[3]),
+                            Rect::new(c.clip_rect[0], c.clip_rect[1], c.clip_rect[2], c.clip_rect[3]),
+                            true,
+                        ),
+                        DrawCommand::Text(_) | DrawCommand::OverlayRect(_) => continue,
+                    };
+                    if visible && cmd_rect.size.width > 0.0 && cmd_rect.size.height > 0.0 {
+                        if !has_visible_paint {
+                            vis_rect = Some(cmd_rect);
+                            vis_clip = cmd_clip;
+                            has_visible_paint = true;
+                        } else if let Some(prev) = vis_rect {
+                            let x0 = prev.origin.x.min(cmd_rect.origin.x);
+                            let y0 = prev.origin.y.min(cmd_rect.origin.y);
+                            let x1 = (prev.origin.x + prev.size.width)
+                                .max(cmd_rect.origin.x + cmd_rect.size.width);
+                            let y1 = (prev.origin.y + prev.size.height)
+                                .max(cmd_rect.origin.y + cmd_rect.size.height);
+                            vis_rect = Some(Rect::new(x0, y0, x1 - x0, y1 - y0));
+                        }
+                    }
+                }
+            }
+
+            if let Some(&leaf_id) = self.id_log[id_start..id_end].last() {
+                let is_interactive_role = self
+                    .semantic_node_indices
+                    .get(&leaf_id)
+                    .and_then(|&idx| self.semantic_nodes.get(idx))
+                    .is_some_and(|node| {
+                        matches!(
+                            node.role,
+                            zenthra_core::Role::Button
+                                | zenthra_core::Role::Link
+                                | zenthra_core::Role::CheckBox
+                                | zenthra_core::Role::RadioButton
+                                | zenthra_core::Role::TextInput
+                                | zenthra_core::Role::TextArea
+                                | zenthra_core::Role::Slider
+                                | zenthra_core::Role::Switch
+                                | zenthra_core::Role::Menu
+                        )
+                    });
+                if has_visible_paint || is_interactive_role {
+                    let rect = vis_rect.unwrap_or_else(|| Rect::new(self.cursor_x, self.cursor_y, w, h));
+                    let layer = self.current_hit_layer();
+                    self.draw_hit_surfaces.push(HitSurface {
+                        id: leaf_id,
+                        z_index: self.current_z_index,
+                        layer,
+                        rect,
+                        clip_rect: vis_clip,
+                        subtree_count: 1,
+                        blocks_pointer: true,
+                    });
+                }
+            }
+        }
+        let hit_end = self.draw_hit_surfaces.len();
+        self.child_hit_ranges.push((hit_start, hit_end));
 
         self.last_w = w;
         self.last_h = h;
@@ -3023,6 +3405,193 @@ mod tests {
         assert!(
             !prev_occlusion_ids.is_empty(),
             "Overlay must be tracked in next_occlusion_ids"
+        );
+    }
+
+    #[test]
+    fn test_paint_order_occlusion_without_overlay_and_partial_overlap() {
+        let mut scroll_state = HashMap::new();
+        let mut cursor_state = HashMap::new();
+        let mut interaction_state = HashMap::new();
+        let mut layout_cache = HashMap::new();
+        let mut screen_layout_cache = HashMap::new();
+        let mut widget_window_map = HashMap::new();
+        let image_sizes = HashMap::new();
+        let mut prev_blockers: Vec<BlockingSurface> = Vec::new();
+        let mut prev_spans: HashMap<Id, PaintSpan> = HashMap::new();
+
+        let mut run_frame = |mouse: (f32, f32),
+                         clicked: bool,
+                         layout_cache: &mut HashMap<Id, (Rect, u64)>,
+                         screen_layout_cache: &mut HashMap<Id, Rect>,
+                         widget_window_map: &mut HashMap<Id, Id>,
+                         prev_blockers: &mut Vec<BlockingSurface>,
+                         prev_spans: &mut HashMap<Id, PaintSpan>| {
+            let mut next_layout_cache = HashMap::new();
+            let mut next_screen_layout_cache = HashMap::new();
+            let mut next_widget_window_map = HashMap::new();
+            let lower_clicked;
+            let upper_clicked;
+            let (nb, ns);
+            {
+                let mut ui = Ui::new(
+                    400,
+                    300,
+                    1.0,
+                    None,
+                    Vec::new(),
+                    None,
+                    mouse,
+                    clicked,
+                    &mut scroll_state,
+                    &mut cursor_state,
+                    &mut interaction_state,
+                    None,
+                    None,
+                    clicked,
+                    false,
+                    0.0,
+                    layout_cache,
+                    &mut next_layout_cache,
+                    screen_layout_cache,
+                    &mut next_screen_layout_cache,
+                    widget_window_map,
+                    &mut next_widget_window_map,
+                    &image_sizes,
+                )
+                .with_hit_test_data(prev_blockers, prev_spans);
+
+                // Base panel on the left/center (0..200, 0..100) — NO overlay(), NO z_index()
+                let lower = ui
+                    .container()
+                    .id("lower_panel")
+                    .pos(0.0, 0.0)
+                    .width(200.0)
+                    .height(100.0)
+                    .bg(Color::rgb(0.15, 0.15, 0.2))
+                    .interactive(true)
+                    .show(|_| {});
+                lower_clicked = lower.clicked;
+
+                // Overlapping panel drawn later (100..260, 0..100) covering right half of lower_panel
+                let upper = ui
+                    .container()
+                    .id("upper_panel")
+                    .pos(100.0, 0.0)
+                    .width(160.0)
+                    .height(100.0)
+                    .bg(Color::rgb(0.25, 0.25, 0.35))
+                    .interactive(true)
+                    .show(|_| {});
+                upper_clicked = upper.clicked;
+
+                let (b, s) = ui.finalize_hit_surfaces();
+                nb = b;
+                ns = s;
+            }
+            *layout_cache = next_layout_cache;
+            *screen_layout_cache = next_screen_layout_cache;
+            *widget_window_map = next_widget_window_map;
+            *prev_blockers = nb;
+            *prev_spans = ns;
+            (lower_clicked, upper_clicked)
+        };
+
+        // Frame 1: populate hit surfaces
+        run_frame(
+            (0.0, 0.0),
+            false,
+            &mut layout_cache,
+            &mut screen_layout_cache,
+            &mut widget_window_map,
+            &mut prev_blockers,
+            &mut prev_spans,
+        );
+
+        // Click in overlapped area (150, 50): only upper_panel must click, NOT lower_panel
+        let (low_overlap, up_overlap) = run_frame(
+            (150.0, 50.0),
+            true,
+            &mut layout_cache,
+            &mut screen_layout_cache,
+            &mut widget_window_map,
+            &mut prev_blockers,
+            &mut prev_spans,
+        );
+        assert!(
+            !low_overlap,
+            "Covered half of lower_panel must NOT receive click behind upper_panel"
+        );
+        assert!(up_overlap, "Topmost visible upper_panel must receive click");
+
+        // Click in uncovered left half (40, 50): lower_panel still works
+        let (low_visible, up_visible) = run_frame(
+            (40.0, 50.0),
+            true,
+            &mut layout_cache,
+            &mut screen_layout_cache,
+            &mut widget_window_map,
+            &mut prev_blockers,
+            &mut prev_spans,
+        );
+        assert!(low_visible, "Uncovered part of lower_panel must remain clickable");
+        assert!(!up_visible);
+    }
+
+    #[test]
+    fn test_min_touch_size_respects_clipped_viewport() {
+        let mut scroll_state = HashMap::new();
+        let mut cursor_state = HashMap::new();
+        let mut interaction_state = HashMap::new();
+        let layout_cache = HashMap::new();
+        let mut next_layout_cache = HashMap::new();
+        let screen_layout_cache = HashMap::new();
+        let mut next_screen_layout_cache = HashMap::new();
+        let widget_window_map = HashMap::new();
+        let mut next_widget_window_map = HashMap::new();
+        let image_sizes = HashMap::new();
+
+        // Viewport only shows y = 0..50.
+        // Target 20x20 icon sits at y = 49..69 (only 1px sliver peeks inside viewport).
+        let mut ui = Ui::new(
+            200,
+            200,
+            1.0,
+            None,
+            Vec::new(),
+            None,
+            (20.0, 40.0),
+            false,
+            &mut scroll_state,
+            &mut cursor_state,
+            &mut interaction_state,
+            None,
+            None,
+            false,
+            false,
+            0.0,
+            &layout_cache,
+            &mut next_layout_cache,
+            &screen_layout_cache,
+            &mut next_screen_layout_cache,
+            &widget_window_map,
+            &mut next_widget_window_map,
+            &image_sizes,
+        );
+        ui.current_viewport = Rect::new(0.0, 0.0, 200.0, 50.0);
+        let sliver_id = Id::from_u64(0xCAFE_1001);
+        assert!(
+            !ui.is_hovered_min(sliver_id, 10.0, 49.0, 20.0, 20.0, 44.0),
+            "1px clipped sliver must not inflate 44dp hit target into viewport"
+        );
+
+        // Fully visible 18x18 icon inside viewport must still support 44dp touch expansion
+        let visible_id = Id::from_u64(0xCAFE_1002);
+        ui.mouse_x = 12.0;
+        ui.mouse_y = 20.0;
+        assert!(
+            ui.is_hovered_min(visible_id, 10.0, 10.0, 18.0, 18.0, 44.0),
+            "Visible small icon must still expand to 44dp inside viewport"
         );
     }
 }
