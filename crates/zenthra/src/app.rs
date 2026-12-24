@@ -423,9 +423,11 @@ impl App {
                     zenthra_platform::event::PlatformEvent::MouseButton { button: _button, state } => {
                         let _was_down = ui_mouse_down;
                         ui_mouse_down = *state == winit::event::ElementState::Pressed;
-                        #[cfg(not(target_os = "android"))]
                         if ui_mouse_down && !_was_down {
-                            ui_clicked = true;
+                            #[cfg(not(target_os = "android"))]
+                            {
+                                ui_clicked = true;
+                            }
                             if *_button == winit::event::MouseButton::Right {
                                 ui_right_clicked = true;
                             }
