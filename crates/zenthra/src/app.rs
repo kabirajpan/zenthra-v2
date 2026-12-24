@@ -380,6 +380,7 @@ impl App {
                         | zenthra_platform::event::PlatformEvent::TouchScroll { .. }
                         | zenthra_platform::event::PlatformEvent::PinchZoom { .. }
                         | zenthra_platform::event::PlatformEvent::PinchPan { .. }
+                        | zenthra_platform::event::PlatformEvent::PinchRotate { .. }
                 )
             });
             for event in frame.events {
@@ -446,7 +447,8 @@ impl App {
                         needs_redraw = true;
                     }
                     zenthra_platform::event::PlatformEvent::PinchZoom { .. }
-                    | zenthra_platform::event::PlatformEvent::PinchPan { .. } => {
+                    | zenthra_platform::event::PlatformEvent::PinchPan { .. }
+                    | zenthra_platform::event::PlatformEvent::PinchRotate { .. } => {
                         needs_redraw = true;
                     }
                     zenthra_platform::event::PlatformEvent::KeyDown { key } => {
@@ -1574,6 +1576,10 @@ impl App {
 
     pub fn run_with_event_loop(self, event_loop: winit::event_loop::EventLoop<()>) {
         let proxy = event_loop.create_proxy();
+        let proxy_wake = event_loop.create_proxy();
+        zenthra_widgets::ui::register_window_redraw_waker(std::sync::Arc::new(move || {
+            let _ = proxy_wake.send_event(());
+        }));
         zenthra_state::on_state_change(move || {
             let _ = proxy.send_event(());
         });

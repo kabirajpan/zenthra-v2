@@ -343,10 +343,25 @@ fn hit_test_cursor(
         return line_start;
     }
 
-    if rel_x <= 0.0 {
+    let mut min_x = f32::MAX;
+    let mut max_x = f32::MIN;
+    for g in sb.glyphs() {
+        if g.cluster >= line_start && g.cluster < line_end {
+            min_x = min_x.min(g.x);
+            max_x = max_x.max(g.x + g.width);
+        }
+    }
+    let eff_min_x = if min_x < f32::MAX { min_x } else { 0.0 };
+    let eff_max_x = if max_x > f32::MIN {
+        max_x
+    } else {
+        eff_min_x + target_line.width
+    };
+
+    if rel_x <= eff_min_x {
         return line_start;
     }
-    if rel_x >= target_line.width {
+    if rel_x >= eff_max_x {
         return line_end;
     }
 
@@ -430,6 +445,8 @@ pub struct TextAreaBuilder<'u, 'a, 'b> {
     submit_on_enter: bool,
     render_mode: Option<zenthra_core::RenderMode>,
     select_all: bool,
+    always_show_selection: bool,
+    letter_spacing: f32,
 }
 
 impl<'u, 'a, 'b> Styleable for TextAreaBuilder<'u, 'a, 'b> {
@@ -488,7 +505,29 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
             submit_on_enter: false,
             render_mode: None,
             select_all: false,
+            always_show_selection: false,
+            letter_spacing: 0.0,
         }
+    }
+
+    pub fn align(mut self, align: zenthra_text::prelude::HorizontalAlignment) -> Self {
+        self.text_style.align = Some(align);
+        self
+    }
+
+    pub fn line_height(mut self, line_height: f32) -> Self {
+        self.text_style.line_height = line_height;
+        self
+    }
+
+    pub fn letter_spacing(mut self, letter_spacing: f32) -> Self {
+        self.letter_spacing = letter_spacing;
+        self
+    }
+
+    pub fn always_show_selection(mut self, enabled: bool) -> Self {
+        self.always_show_selection = enabled;
+        self
     }
 
     pub fn id(mut self, id: impl std::hash::Hash) -> Self {
@@ -651,6 +690,8 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                     .max_width(layout_width);
                 options.font_style = self.text_style.font_style;
                 options.line_height = self.text_style.line_height;
+                options.letter_spacing = self.letter_spacing;
+                options.align = self.text_style.align;
                 if let Some(ref family) = self.text_style.font_family {
                     options = options.font_family(family.clone());
                 }
@@ -719,6 +760,26 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
         // Click to focus and position cursor / double-click to select word / mouse drag selection
         let click_id = Id::from_u64(self.id.raw() ^ 0x00C7_1C40);
         let drag_id = Id::from_u64(self.id.raw() ^ 0x00D7_A600);
+        let press_id = Id::from_u64(self.id.raw() ^ 0x90E5_5001);
+        let touch_scroll_lock_id = Id::from_u64(self.id.raw() ^ 0x5C70_1101);
+        let saved_cursor_id = Id::from_u64(self.id.raw() ^ 0x5A7E_C001);
+        let saved_anchor_id = Id::from_u64(self.id.raw() ^ 0x5A7E_A002);
+        let pre_press_cursor = cursor_index;
+        let pre_press_anchor = selection_anchor;
+        let was_pressed = self.ui.interaction_state.contains_key(&press_id);
+        let mut touch_scrolled_this_frame = false;
+        let touch_scroll_locked = self.ui.interaction_state.contains_key(&touch_scroll_lock_id);
+        if self.ui.mouse_down && is_hovered && !was_pressed {
+            self.ui.interaction_state.insert(press_id, 1.0);
+            self.ui.interaction_state.remove(&touch_scroll_lock_id);
+        } else if !self.ui.mouse_down {
+            if was_pressed {
+                self.ui.interaction_state.remove(&press_id);
+            }
+            if touch_scroll_locked {
+                self.ui.interaction_state.remove(&touch_scroll_lock_id);
+            }
+        }
 
         if self.buffer.is_empty() {
             if self.ui.clicked && is_hovered {
@@ -768,7 +829,7 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                     .get(&click_id)
                     .copied()
                     .unwrap_or(0.0);
-                if self.ui.elapsed_time - last_click_time < 0.35 {
+                if self.ui.elapsed_time - last_click_time < 0.48 {
                     // Double Click: select word
                     let (word_start, word_end) = find_word_bounds(&self.buffer, hit_pos);
                     if word_start < word_end {
@@ -782,7 +843,7 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                 } else {
                     // Single Click
                     cursor_index = hit_pos;
-                    selection_anchor = Some(hit_pos);
+                    selection_anchor = None;
                     self.ui.interaction_state.insert(drag_id, 1.0); // 1.0 = char drag mode
                 }
 
@@ -793,7 +854,33 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                     .interaction_state
                     .insert(self.id, self.ui.elapsed_time);
                 self.ui.needs_redraw = true;
-            } else if self.ui.mouse_down && is_focused {
+            } else if self.ui.mouse_down && is_hovered && !was_pressed {
+                // Save pre-press selection/cursor in case this touch gesture becomes a vertical scroll
+                self.ui.cursor_state.insert(saved_cursor_id, pre_press_cursor);
+                if let Some(a) = pre_press_anchor {
+                    self.ui.cursor_state.insert(saved_anchor_id, a);
+                } else {
+                    self.ui.cursor_state.remove(&saved_anchor_id);
+                }
+                // Begin touch/mouse drag directly on pointer press (so Android finger drags select ranges)
+                let hit_pos = hit_test_cursor(
+                    sb,
+                    &self.buffer,
+                    rel_x,
+                    rel_y,
+                    effective_font_size,
+                    self.text_style.line_height,
+                );
+                self.ui.focused_id = Some(self.id);
+                is_focused = true;
+                cursor_index = hit_pos;
+                selection_anchor = Some(hit_pos);
+                self.ui.interaction_state.insert(drag_id, 1.0);
+                self.ui
+                    .interaction_state
+                    .insert(self.id, self.ui.elapsed_time);
+                self.ui.needs_redraw = true;
+            } else if self.ui.mouse_down && is_focused && !touch_scroll_locked {
                 // Active mouse drag selection
                 if let Some(&drag_mode) = self.ui.interaction_state.get(&drag_id) {
                     let hit_pos = hit_test_cursor(
@@ -1417,7 +1504,42 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                         let usable_h = h_box - self.style.padding.vertical();
                         let max_scroll = (h_content - usable_h).max(0.0);
                         scroll_y = (scroll_y - step).clamp(0.0, max_scroll);
+                        touch_scrolled_this_frame = true;
                         self.ui.needs_redraw = true;
+                    }
+                    PlatformEvent::TouchScroll { delta_x, delta_y }
+                        if effective_scrollable && (is_hovered || touch_scroll_locked) =>
+                    {
+                        let usable_h = h_box - self.style.padding.vertical();
+                        let max_scroll = (h_content - usable_h).max(0.0);
+                        let is_word_drag = self
+                            .ui
+                            .interaction_state
+                            .get(&drag_id)
+                            .copied()
+                            .unwrap_or(0.0)
+                            > 1.5;
+                        if max_scroll > 0.5
+                            && !is_word_drag
+                            && (touch_scroll_locked || delta_y.abs() >= delta_x.abs())
+                        {
+                            scroll_y = (scroll_y - *delta_y).clamp(0.0, max_scroll);
+                            if !touch_scroll_locked {
+                                if let Some(saved_c) = self.ui.cursor_state.get(&saved_cursor_id).copied() {
+                                    cursor_index = saved_c.min(self.buffer.len());
+                                }
+                                selection_anchor = self
+                                    .ui
+                                    .cursor_state
+                                    .get(&saved_anchor_id)
+                                    .copied()
+                                    .filter(|a| *a <= self.buffer.len());
+                            }
+                            self.ui.interaction_state.insert(touch_scroll_lock_id, 1.0);
+                            self.ui.interaction_state.remove(&drag_id);
+                            touch_scrolled_this_frame = true;
+                            self.ui.needs_redraw = true;
+                        }
                     }
                     _ => {}
                 }
@@ -1437,6 +1559,8 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                         .max_width(layout_width);
                     options.font_style = self.text_style.font_style;
                     options.line_height = self.text_style.line_height;
+                    options.letter_spacing = self.letter_spacing;
+                    options.align = self.text_style.align;
                     if let Some(ref family) = self.text_style.font_family {
                         options = options.font_family(family.clone());
                     }
@@ -1465,7 +1589,7 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                 self.ui.cursor_state.insert(self.id, cursor_index);
             }
 
-            let cursor_changed = changed || cursor_index != initial_cursor_index;
+            let cursor_changed = !touch_scrolled_this_frame && (changed || cursor_index != initial_cursor_index);
             if effective_scrollable {
                 let usable_h = h_box - self.style.padding.vertical();
                 let max_scroll = (h_content - usable_h).max(0.0);
@@ -1501,8 +1625,17 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
             } else {
                 scroll_y = 0.0;
             }
-            if effective_scrollable && is_hovered {
-                events.retain(|e| !matches!(e, PlatformEvent::MouseWheel { .. }));
+            if effective_scrollable && (is_hovered || touch_scrolled_this_frame) {
+                let consume_touch = touch_scrolled_this_frame;
+                events.retain(|e| {
+                    if matches!(e, PlatformEvent::MouseWheel { .. }) && is_hovered {
+                        return false;
+                    }
+                    if consume_touch && matches!(e, PlatformEvent::TouchScroll { .. }) {
+                        return false;
+                    }
+                    true
+                });
             }
             self.ui.input_events = events;
             self.ui.cursor_state.insert(self.id, cursor_index);
@@ -1617,13 +1750,21 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
         }
 
         // --- 7. Cursor & Selection Rendering ---
-        if is_focused {
-            self.ui
-                .request_redraw_after(std::time::Duration::from_millis(250));
+        if is_focused || self.always_show_selection {
+            if is_focused {
+                self.ui
+                    .request_redraw_after(std::time::Duration::from_millis(250));
+            }
             let font_size = effective_font_size;
             let lh = self.text_style.line_height;
             let visual_ascent = font_size * (0.8 + (lh - 1.0) / 2.0);
             let cursor_height = font_size * lh;
+            let layout_width = (actual_width - self.style.padding.horizontal()).max(0.0);
+            let align_factor = match self.text_style.align {
+                Some(zenthra_text::prelude::HorizontalAlignment::Center) => 0.5,
+                Some(zenthra_text::prelude::HorizontalAlignment::Right) => 1.0,
+                _ => 0.0,
+            };
 
             let (sel_start, sel_end, has_selection) = if let Some(a) = selection_anchor {
                 if a != cursor_index {
@@ -1640,6 +1781,24 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
             if let Some(sb) = shaped_buffer {
                 let first_line_y = sb.lines().first().map(|l| l.y).unwrap_or(visual_ascent);
                 let v_shift = visual_ascent - first_line_y;
+
+                let line_bounds_x = |line_idx: usize, line_start: usize, line_end: usize, line_w: f32| -> (f32, f32) {
+                    let mut min_gx = f32::MAX;
+                    let mut max_gx = f32::MIN;
+                    for g in sb.glyphs() {
+                        if g.cluster >= line_start && g.cluster < line_end {
+                            min_gx = min_gx.min(g.x);
+                            max_gx = max_gx.max(g.x + g.width);
+                        }
+                    }
+                    if min_gx < f32::MAX {
+                        let _ = line_idx;
+                        (min_gx, max_gx.max(min_gx))
+                    } else {
+                        let start_x = ((layout_width - line_w) * align_factor).max(0.0);
+                        (start_x, start_x + line_w)
+                    }
+                };
 
                 // Selection highlight
                 if has_selection && !self.buffer.is_empty() {
@@ -1669,6 +1828,8 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                             continue;
                         }
 
+                        let (line_left_x, line_right_x) =
+                            line_bounds_x(line_idx, line_start, line_end, line.width);
                         let mut line_min_x: Option<f32> = None;
                         let mut line_max_x: Option<f32> = None;
 
@@ -1686,7 +1847,7 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                         }
 
                         if sel_start <= line_start {
-                            line_min_x = Some(0.0);
+                            line_min_x = Some(line_left_x);
                         }
                         if sel_end >= line_end {
                             let extra = if line_end < self.buffer.len() {
@@ -1694,7 +1855,7 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                             } else {
                                 0.0
                             };
-                            line_max_x = Some((line.width + extra).max(font_size * 0.4));
+                            line_max_x = Some((line_right_x + extra).max(line_left_x + font_size * 0.4));
                         }
 
                         if let (Some(min_x), Some(max_x)) = (line_min_x, line_max_x) {
@@ -1719,13 +1880,10 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                     }
                 }
 
-                let mut lx = 0.0;
+                let mut lx = (layout_width * align_factor).max(0.0);
                 let mut ly = first_line_y;
 
-                if self.buffer.is_empty() {
-                    lx = 0.0;
-                    ly = first_line_y;
-                } else {
+                if !self.buffer.is_empty() {
                     let mut found = false;
                     for g in sb.glyphs() {
                         if g.cluster == cursor_index {
@@ -1735,9 +1893,11 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                         }
                     }
 
+                    let mut best_idx = 0usize;
                     let mut best_line = None;
-                    for line in sb.lines() {
+                    for (idx, line) in sb.lines().iter().enumerate() {
                         if line.start_cluster <= cursor_index {
+                            best_idx = idx;
                             best_line = Some(line);
                         } else {
                             break;
@@ -1745,20 +1905,41 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                     }
 
                     if let Some(line) = best_line {
+                        let line_start = line.start_cluster.min(self.buffer.len());
+                        let line_end = if best_idx + 1 < sb.lines().len() {
+                            sb.lines()[best_idx + 1]
+                                .start_cluster
+                                .min(self.buffer.len())
+                        } else {
+                            self.buffer.len()
+                        };
+                        let (line_left_x, line_right_x) =
+                            line_bounds_x(best_idx, line_start, line_end, line.width);
                         ly = line.y;
                         if !found {
                             if cursor_index > line.start_cluster {
-                                lx = line.width;
+                                lx = line_right_x;
                             } else {
-                                lx = 0.0;
+                                lx = line_left_x;
                             }
                         }
                     }
 
                     if cursor_index == self.buffer.len() {
-                        if let Some(last_line) = sb.lines().last() {
+                        if let Some((last_idx, last_line)) = sb.lines().iter().enumerate().last() {
+                            let line_start = last_line.start_cluster.min(self.buffer.len());
+                            let (line_left_x, line_right_x) = line_bounds_x(
+                                last_idx,
+                                line_start,
+                                self.buffer.len(),
+                                last_line.width,
+                            );
                             ly = last_line.y;
-                            lx = last_line.width;
+                            lx = if last_line.width <= 0.1 {
+                                line_left_x
+                            } else {
+                                line_right_x
+                            };
                         }
                     }
                 }
@@ -1766,11 +1947,13 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                 let cx = lx + self.x + self.style.padding.left;
                 let cy = ly + self.y + self.style.padding.top + v_shift - visual_ascent - scroll_y;
 
-                // Smart Blink: Solid while typing, blink when idle
+                // Smart Blink: Solid while typing, blink when idle (or solid when mirroring unfocused)
                 let last_activity = *self.ui.interaction_state.get(&self.id).unwrap_or(&0.0);
                 let time_since_activity = self.ui.elapsed_time - last_activity;
 
-                let is_blink_visible = if time_since_activity < 0.5 {
+                let is_blink_visible = if !is_focused {
+                    true
+                } else if time_since_activity < 0.5 {
                     true // Solid during and just after activity
                 } else {
                     // Start blinking after 500ms of idle.

@@ -20,6 +20,7 @@ pub struct TextOptions {
     pub max_width: Option<f32>,
     pub max_height: Option<f32>,
     pub line_height: f32,
+    pub letter_spacing: f32,
     pub wrap: TextWrap,
     /// Horizontal alignment. If None, per-line settings are preserved.
     pub align: Option<HorizontalAlignment>,
@@ -58,6 +59,7 @@ impl Default for TextOptions {
             max_width: None,
             max_height: None,
             line_height: 1.2,
+            letter_spacing: 0.0,
             wrap: TextWrap::None,
             align: None,
             valign: None,
@@ -76,6 +78,11 @@ impl Default for TextOptions {
 impl TextOptions {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn letter_spacing(mut self, letter_spacing: f32) -> Self {
+        self.letter_spacing = letter_spacing;
+        self
     }
 
     pub fn min_width(mut self, w: f32) -> Self {
@@ -348,6 +355,7 @@ pub struct TextStyle {
     pub font_weight: FontWeight,
     pub font_style: FontStyle,
     pub line_height: f32,
+    pub letter_spacing: f32,
     pub wrap: TextWrap,
     pub align: Option<HorizontalAlignment>,
     pub valign: Option<VerticalAlignment>,
@@ -368,6 +376,7 @@ impl Default for TextStyle {
             font_weight: FontWeight::Regular,
             font_style: FontStyle::Normal,
             line_height: 1.2,
+            letter_spacing: 0.0,
             wrap: TextWrap::None,
             align: None,
             valign: None,
@@ -384,6 +393,11 @@ impl Default for TextStyle {
 impl TextStyle {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn letter_spacing(mut self, letter_spacing: f32) -> Self {
+        self.letter_spacing = letter_spacing;
+        self
     }
 
     #[inline]
@@ -448,6 +462,7 @@ impl TextStyle {
             max_width: None,
             max_height: None,
             line_height: self.line_height,
+            letter_spacing: 0.0,
             wrap: self.wrap,
             align: self.align,
             valign: self.valign,

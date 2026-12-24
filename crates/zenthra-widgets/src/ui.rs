@@ -248,6 +248,28 @@ pub struct Ui<'a> {
 
 static SYSTEM_CLIPBOARD_GET: std::sync::OnceLock<fn() -> Option<String>> = std::sync::OnceLock::new();
 static SYSTEM_CLIPBOARD_SET: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+static WINDOW_REDRAW_WAKER: std::sync::OnceLock<
+    std::sync::Mutex<Option<std::sync::Arc<dyn Fn() + Send + Sync>>>,
+> = std::sync::OnceLock::new();
+
+/// Register a thread-safe callback that wakes the window event loop for a redraw.
+pub fn register_window_redraw_waker(waker: std::sync::Arc<dyn Fn() + Send + Sync>) {
+    let mtx = WINDOW_REDRAW_WAKER.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(mut g) = mtx.lock() {
+        *g = Some(waker);
+    }
+}
+
+/// Wake the window event loop from any background worker thread so async updates appear immediately.
+pub fn wake_window_redraw() {
+    if let Some(mtx) = WINDOW_REDRAW_WAKER.get() {
+        if let Ok(g) = mtx.lock() {
+            if let Some(waker) = g.as_ref() {
+                waker();
+            }
+        }
+    }
+}
 
 /// Register platform system clipboard hooks (used on Android to bridge `ClipboardManager` via JNI).
 pub fn register_system_clipboard_hooks(get: fn() -> Option<String>, set: fn(&str)) {

@@ -166,6 +166,7 @@ impl App {
             touch_is_scroll: false,
             touch_points: std::collections::HashMap::new(),
             pinch_dist: None,
+            pinch_angle: None,
             pinch_last_center: None,
             in_pinch: false,
             last_touch_move_time: None,
@@ -207,6 +208,7 @@ struct AppRunner {
     touch_is_scroll: bool,
     touch_points: std::collections::HashMap<u64, (f64, f64)>,
     pinch_dist: Option<f64>,
+    pinch_angle: Option<f64>,
     pinch_last_center: Option<(f64, f64)>,
     in_pinch: bool,
     last_touch_move_time: Option<std::time::Instant>,
@@ -417,12 +419,18 @@ impl ApplicationHandler for AppRunner {
                         self.touch_points
                             .insert(touch.id, (touch.location.x, touch.location.y));
                         if self.touch_points.len() >= 2 {
-                            let pts: Vec<(f64, f64)> =
-                                self.touch_points.values().copied().collect();
-                            self.pinch_dist =
-                                Some((pts[0].0 - pts[1].0).hypot(pts[0].1 - pts[1].1));
+                            let mut pts: Vec<(u64, (f64, f64))> = self
+                                .touch_points
+                                .iter()
+                                .map(|(&id, &p)| (id, p))
+                                .collect();
+                            pts.sort_by_key(|&(id, _)| id);
+                            let p0 = pts[0].1;
+                            let p1 = pts[1].1;
+                            self.pinch_dist = Some((p0.0 - p1.0).hypot(p0.1 - p1.1));
+                            self.pinch_angle = Some((p1.1 - p0.1).atan2(p1.0 - p0.0));
                             self.pinch_last_center =
-                                Some(((pts[0].0 + pts[1].0) * 0.5, (pts[0].1 + pts[1].1) * 0.5));
+                                Some(((p0.0 + p1.0) * 0.5, (p0.1 + p1.1) * 0.5));
                             self.touch_is_scroll = true;
                             self.in_pinch = true;
                             // Cancel any active 1-finger pointer drag cleanly so pinch never fights orbit/gizmos
@@ -440,8 +448,13 @@ impl ApplicationHandler for AppRunner {
                         if self.touch_points.len() >= 2 {
                             self.touch_is_scroll = true;
                             self.in_pinch = true;
-                            let pts: Vec<(f64, f64)> =
-                                self.touch_points.values().copied().collect();
+                            let mut pts: Vec<(u64, (f64, f64))> = self
+                                .touch_points
+                                .iter()
+                                .map(|(&id, &p)| (id, p))
+                                .collect();
+                            pts.sort_by_key(|&(id, _)| id);
+                            let pts = [pts[0].1, pts[1].1];
                             let sf = self
                                 .window
                                 .as_ref()
@@ -501,12 +514,36 @@ impl ApplicationHandler for AppRunner {
                             } else {
                                 self.pinch_dist = Some(current_dist);
                             }
+
+                            let cur_ang = (pts[1].1 - pts[0].1).atan2(pts[1].0 - pts[0].0);
+                            if let Some(prev_ang) = self.pinch_angle {
+                                if current_dist > 20.0 {
+                                    let mut delta = cur_ang - prev_ang;
+                                    while delta > std::f64::consts::PI {
+                                        delta -= std::f64::consts::TAU;
+                                    }
+                                    while delta < -std::f64::consts::PI {
+                                        delta += std::f64::consts::TAU;
+                                    }
+                                    if delta.abs() > 0.002 {
+                                        self.pending_events.push(PlatformEvent::PinchRotate {
+                                            delta_rad: delta as f32,
+                                            center_x: cx,
+                                            center_y: cy,
+                                        });
+                                        self.pinch_angle = Some(cur_ang);
+                                    }
+                                }
+                            } else {
+                                self.pinch_angle = Some(cur_ang);
+                            }
                         }
                     }
                     winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => {
                         self.touch_points.remove(&touch.id);
                         if self.touch_points.len() < 2 {
                             self.pinch_dist = None;
+                            self.pinch_angle = None;
                             self.pinch_last_center = None;
                         }
                         if self.touch_points.is_empty() {

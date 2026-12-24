@@ -47,6 +47,11 @@ pub enum PlatformEvent {
         center_x: f32,
         center_y: f32,
     },
+    PinchRotate {
+        delta_rad: f32,
+        center_x: f32,
+        center_y: f32,
+    },
     Focused(bool),
     Occluded(bool),
     InsetsChanged {

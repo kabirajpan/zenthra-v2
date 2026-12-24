@@ -23,6 +23,7 @@ struct ShapeKeyOwned {
     text: Box<str>,
     font_size_bits: u32,
     line_height_bits: u32,
+    letter_spacing_bits: u32,
     wrap: u8,
     ellipsis: bool,
     align: Option<u8>,
@@ -43,6 +44,7 @@ impl ShapeKeyOwned {
         text: &str,
         font_size_bits: u32,
         line_height_bits: u32,
+        letter_spacing_bits: u32,
         wrap: u8,
         ellipsis: bool,
         align: Option<u8>,
@@ -57,6 +59,7 @@ impl ShapeKeyOwned {
             && self.font_epoch == font_epoch
             && self.font_size_bits == font_size_bits
             && self.line_height_bits == line_height_bits
+            && self.letter_spacing_bits == letter_spacing_bits
             && self.wrap == wrap
             && self.ellipsis == ellipsis
             && self.align == align
@@ -153,6 +156,7 @@ fn hash_shape_params(
     fnv_u64(&mut h, font_epoch);
     fnv_u64(&mut h, options.font_size.to_bits() as u64);
     fnv_u64(&mut h, options.line_height.to_bits() as u64);
+    fnv_u64(&mut h, options.letter_spacing.to_bits() as u64);
     fnv_u64(&mut h, wrap as u64);
     fnv_u64(&mut h, options.ellipsis as u64);
     fnv_u64(&mut h, align.map(|v| v as u64 + 1).unwrap_or(0));
@@ -270,6 +274,7 @@ impl CosmicFontProvider {
             hash_shape_params(ptr, epoch, text, options, layout_width, layout_height);
         let fs_bits = options.font_size.to_bits();
         let lh_bits = options.line_height.to_bits();
+        let ls_bits = options.letter_spacing.to_bits();
         let sf_bits = options.scale_factor.to_bits();
         let fam_ref = options.font_family.as_deref();
 
@@ -285,6 +290,7 @@ impl CosmicFontProvider {
                         text,
                         fs_bits,
                         lh_bits,
+                        ls_bits,
                         wrap,
                         options.ellipsis,
                         align,
@@ -343,6 +349,7 @@ impl CosmicFontProvider {
                 text: text.into(),
                 font_size_bits: fs_bits,
                 line_height_bits: lh_bits,
+                letter_spacing_bits: ls_bits,
                 wrap,
                 ellipsis: options.ellipsis,
                 align,
@@ -544,6 +551,7 @@ fn shape_with_buffer(
         let start_cluster = paragraph_offset + run.glyphs.first().map(|g| g.start).unwrap_or(0);
         let grid_y = anchor_y + (visual_line_i as f32 * metrics.line_height);
 
+        let line_start_idx = lines.len();
         lines.push(crate::types::line::LineInfo {
             x: 0.0,
             y: grid_y,
@@ -556,19 +564,44 @@ fn shape_with_buffer(
         } else {
             1.0
         };
-        for glyph in run.glyphs {
-            max_width = max_width.max(glyph.x + glyph.w);
+        let ls = options.letter_spacing;
+        let has_ls = ls.abs() > 0.001 && !run.glyphs.is_empty();
+        let align_factor = match options.align {
+            Some(HorizontalAlignment::Center) => 0.5,
+            Some(HorizontalAlignment::Right) => 1.0,
+            _ => 0.0,
+        };
+        let extra_w = if has_ls {
+            (run.glyphs.len().saturating_sub(1) as f32) * ls
+        } else {
+            0.0
+        };
+        let align_shift = -extra_w * align_factor;
+        let mut tracked_min_x = f32::MAX;
+        let mut tracked_max_x = f32::MIN;
+        for (gi, glyph) in run.glyphs.iter().enumerate() {
+            let gx = if has_ls {
+                glyph.x + (gi as f32) * ls + align_shift
+            } else {
+                glyph.x
+            };
+            tracked_min_x = tracked_min_x.min(gx);
+            tracked_max_x = tracked_max_x.max(gx + glyph.w);
+            max_width = max_width.max(gx + glyph.w);
             let physical = glyph.physical((0.0, 0.0), sf);
             shaped_glyphs.push(ShapedGlyph {
                 key: physical.cache_key,
                 cluster: paragraph_offset + glyph.start,
-                x: glyph.x,
+                x: gx,
                 // Force the glyph to sit on our absolute grid baseline
                 y: grid_y + glyph.y,
                 width: glyph.w,
                 height: 0.0,
                 physical_x: physical.x,
             });
+        }
+        if has_ls && tracked_min_x < f32::MAX {
+            lines[line_start_idx].width = (tracked_max_x - tracked_min_x).max(0.0);
         }
 
         visual_line_i += 1;
