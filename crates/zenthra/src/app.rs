@@ -407,7 +407,7 @@ impl App {
                             touch_down = false;
                         }
                         mouse_pos = (*x as f32 / sf, *y as f32 / sf);
-                        if ui_mouse_down || active_drag.is_some() {
+                        if !is_touch_pointer || ui_mouse_down || active_drag.is_some() {
                             needs_redraw = true;
                         }
                     }
