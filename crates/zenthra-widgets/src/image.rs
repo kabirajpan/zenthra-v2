@@ -228,12 +228,8 @@ impl<'u, 'a> ImageBuilder<'u, 'a> {
         let start_x = self.pos.map(|p| p.0).unwrap_or(self.ui.cursor_x);
         let start_y = self.pos.map(|p| p.1).unwrap_or(self.ui.cursor_y);
 
-        let (orig_w, orig_h) = self
-            .ui
-            .image_sizes
-            .get(&self.source)
-            .map(|(w, h)| (*w as f32, *h as f32))
-            .unwrap_or((100.0, 100.0));
+        let known_size = intrinsic_image_size(self.ui.image_sizes, &self.source);
+        let (orig_w, orig_h) = known_size.unwrap_or((100.0, 100.0));
 
         let ratio = self.aspect_ratio.unwrap_or(orig_w / orig_h);
 
@@ -364,7 +360,7 @@ impl<'u, 'a> ImageBuilder<'u, 'a> {
         }
 
         // Texture UV Mapping
-        let has_known_size = self.ui.image_sizes.contains_key(&self.source);
+        let has_known_size = known_size.is_some();
         let uv_rect = if img_w <= 0.0 || img_h <= 0.0 || orig_w <= 0.0 || orig_h <= 0.0 {
             [0.0, 0.0, 1.0, 1.0]
         } else {
@@ -606,5 +602,71 @@ mod tests {
         assert_eq!(image.fit, ObjectFit::Cover);
         assert_eq!(image.grayscale, 0.5);
         assert!(image.hover_state.is_some());
+    }
+
+    #[test]
+    fn first_frame_rgba_image_uses_intrinsic_dimensions_without_image_sizes_cache() {
+        let mut scroll_state = HashMap::new();
+        let mut cursor_state = HashMap::new();
+        let mut interaction_state = HashMap::new();
+        let layout_cache = HashMap::new();
+        let mut next_layout_cache = HashMap::new();
+        let screen_layout_cache = HashMap::new();
+        let mut next_screen_layout_cache = HashMap::new();
+        let widget_window_map = HashMap::new();
+        let mut next_widget_window_map = HashMap::new();
+        let img = HashMap::new(); // empty on Frame 1 before GPU upload
+        let mut ui = Ui::new(
+            412, 915, 1.0, None, Vec::new(), None, (0.0, 0.0), false,
+            &mut scroll_state, &mut cursor_state, &mut interaction_state, None, None, false, false, 0.0,
+            &layout_cache, &mut next_layout_cache, &screen_layout_cache, &mut next_screen_layout_cache,
+            &widget_window_map, &mut next_widget_window_map, &img,
+        );
+        let src = ImageSource::Rgba {
+            id: 77,
+            width: 320,
+            height: 180,
+            pixels: std::sync::Arc::from(vec![255u8; 320 * 180 * 4]),
+        };
+        ui.image(src)
+            .width(160.0)
+            .height(90.0)
+            .fit(ObjectFit::Contain)
+            .show();
+
+        let cmd = ui.draws.iter().find_map(|d| match d {
+            crate::ui::DrawCommand::Image(im) => Some(im),
+            _ => None,
+        }).expect("expected Image draw command");
+        assert_eq!(cmd.instance.uv_rect, [0.0, 0.0, 1.0, 1.0]);
+    }
+}
+
+fn intrinsic_image_size(
+    image_sizes: &std::collections::HashMap<ImageSource, (u32, u32)>,
+    source: &ImageSource,
+) -> Option<(f32, f32)> {
+    if let Some(&(w, h)) = image_sizes.get(source) {
+        if w > 0 && h > 0 {
+            return Some((w as f32, h as f32));
+        }
+    }
+    match source {
+        ImageSource::Rgba { width, height, .. }
+        | ImageSource::StreamRgba { width, height, .. }
+            if *width > 0 && *height > 0 =>
+        {
+            Some((*width as f32, *height as f32))
+        }
+        ImageSource::Bytes(b) if b.len() >= 24 && &b[..8] == b"\x89PNG\r\n\x1a\n" => {
+            let w = u32::from_be_bytes([b[16], b[17], b[18], b[19]]);
+            let h = u32::from_be_bytes([b[20], b[21], b[22], b[23]]);
+            if w > 0 && h > 0 {
+                Some((w as f32, h as f32))
+            } else {
+                None
+            }
+        }
+        _ => None,
     }
 }
