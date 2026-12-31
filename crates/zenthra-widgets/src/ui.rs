@@ -633,6 +633,13 @@ impl<'a> Ui<'a> {
             push_slice(hits, Some(2));
         }
 
+        blockers.sort_unstable_by(|a, b| {
+            a.layer
+                .cmp(&b.layer)
+                .then_with(|| a.z_index.total_cmp(&b.z_index))
+                .then_with(|| a.order.cmp(&b.order))
+        });
+
         (blockers, spans)
     }
 
@@ -1128,6 +1135,17 @@ impl<'a> Ui<'a> {
                 (our_z, self.current_hit_layer(), usize::MAX)
             };
             for b in self.prev_blocking_surfaces.iter().rev() {
+                if b.layer < span_layer {
+                    break;
+                }
+                if b.layer == span_layer {
+                    if b.z_index < span_z - 0.0005 {
+                        break;
+                    }
+                    if b.z_index <= span_z + 0.0005 && b.order < span_end {
+                        break;
+                    }
+                }
                 if b.id == id {
                     continue;
                 }

@@ -4,6 +4,62 @@ use winit::window::Window;
 
 static NEXT_GPU_GENERATION: AtomicU64 = AtomicU64::new(1);
 
+fn detect_android_api_and_low_ram() -> (i32, bool) {
+    #[cfg(target_os = "android")]
+    {
+        static INFO: std::sync::OnceLock<(i32, bool)> = std::sync::OnceLock::new();
+        *INFO.get_or_init(|| {
+            let mut api_level = 29;
+            if let Ok(prop) = std::fs::read_to_string("/system/build.prop") {
+                for line in prop.lines() {
+                    if let Some(v) = line.strip_prefix("ro.build.version.sdk=") {
+                        if let Ok(parsed) = v.trim().parse::<i32>() {
+                            api_level = parsed;
+                            break;
+                        }
+                    }
+                }
+            } else if let Ok(out) = std::process::Command::new("getprop")
+                .arg("ro.build.version.sdk")
+                .output()
+            {
+                if let Ok(s) = std::str::from_utf8(&out.stdout) {
+                    if let Ok(parsed) = s.trim().parse::<i32>() {
+                        api_level = parsed;
+                    }
+                }
+            }
+
+            let mut is_low_ram = false;
+            if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
+                for line in meminfo.lines() {
+                    if let Some(rest) = line.strip_prefix("MemTotal:") {
+                        if let Some(kb_str) = rest.split_whitespace().next() {
+                            if let Ok(kb) = kb_str.parse::<u64>() {
+                                is_low_ram = (kb / 1024) <= 4096;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+            (api_level, is_low_ram)
+        })
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        (0, false)
+    }
+}
+
+fn should_prefer_gles_first() -> bool {
+    if !cfg!(target_os = "android") {
+        return false;
+    }
+    let (api_level, is_low_ram) = detect_android_api_and_low_ram();
+    api_level < 29 || is_low_ram
+}
+
 pub struct GpuContext {
     pub generation: u64,
     pub device: Arc<wgpu::Device>,
@@ -16,9 +72,28 @@ pub struct GpuContext {
     pub max_texture_dimension_2d: u32,
 }
 
+impl Drop for GpuContext {
+    fn drop(&mut self) {
+        // Skip blocking GPU poll while already unwinding from a panic so wgpu
+        // cannot trigger a secondary `panic in a destructor during cleanup`.
+        if std::thread::panicking() {
+            return;
+        }
+        // On Android, polling indefinitely during Activity pause/surface teardown can
+        // stall `android_main` past the 5s ANR watchdog if ANativeWindow is invalid.
+        let poll_mode = if cfg!(target_os = "android") {
+            wgpu::PollType::Poll
+        } else {
+            wgpu::PollType::wait_indefinitely()
+        };
+        let _ = self.device.poll(poll_mode);
+    }
+}
+
 async fn init_surface_with_backend(
     window: Arc<Window>,
     backends: wgpu::Backends,
+    low_ram: bool,
 ) -> Option<(wgpu::Surface<'static>, wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends,
@@ -30,7 +105,11 @@ async fn init_surface_with_backend(
     let surface = instance.create_surface(window).ok()?;
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
+            power_preference: if low_ram {
+                wgpu::PowerPreference::LowPower
+            } else {
+                wgpu::PowerPreference::HighPerformance
+            },
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
         })
@@ -39,6 +118,11 @@ async fn init_surface_with_backend(
     if !adapter.is_surface_supported(&surface) {
         return None;
     }
+    let memory_hints = if low_ram {
+        wgpu::MemoryHints::MemoryUsage
+    } else {
+        wgpu::MemoryHints::Performance
+    };
     for limits in [
         adapter.limits(),
         wgpu::Limits::default(),
@@ -49,7 +133,7 @@ async fn init_surface_with_backend(
                 label: Some("Zenthra Device"),
                 required_features: wgpu::Features::empty(),
                 required_limits: limits,
-                memory_hints: Default::default(),
+                memory_hints: memory_hints.clone(),
                 trace: wgpu::Trace::Off,
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
             })
@@ -64,19 +148,26 @@ async fn init_surface_with_backend(
 impl GpuContext {
     pub async fn new(window: Arc<Window>) -> Self {
         let size = window.inner_size();
+        let (_, is_low_ram) = detect_android_api_and_low_ram();
+        let backend_order = if should_prefer_gles_first() {
+            [wgpu::Backends::GL, wgpu::Backends::VULKAN, wgpu::Backends::all()]
+        } else {
+            [wgpu::Backends::VULKAN, wgpu::Backends::GL, wgpu::Backends::all()]
+        };
 
         let mut picked = None;
-        for backends in [
-            wgpu::Backends::VULKAN,
-            wgpu::Backends::GL,
-            wgpu::Backends::all(),
-        ] {
-            if let Some(found) = init_surface_with_backend(window.clone(), backends).await {
+        for backends in backend_order {
+            if let Some(found) =
+                init_surface_with_backend(window.clone(), backends, is_low_ram).await
+            {
                 picked = Some(found);
                 break;
             }
         }
         let (surface, adapter, device, queue) = picked.expect("Failed to initialize any wgpu GPU backend");
+        device.on_uncaptured_error(Arc::new(|err| {
+            log::error!("[Zenthra GPU] Uncaptured wgpu error: {err}");
+        }));
 
         let info = adapter.get_info();
         let dev_limits = device.limits();
@@ -150,6 +241,7 @@ impl GpuContext {
             self.scale_factor = scale_factor;
             self.config.width = new_size.width;
             self.config.height = new_size.height;
+            let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
             self.surface.configure(&self.device, &self.config);
         }
     }

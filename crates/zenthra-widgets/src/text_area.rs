@@ -1719,25 +1719,28 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
             // --- 5.5 Render Scroll Bar (only if content has been entered by user) ---
             if !self.buffer.is_empty() && h_content > h_box - self.style.padding.vertical() {
                 let usable_h = h_box - self.style.padding.vertical();
-                let scroll_bar_w = 3.0;
-                let scroll_bar_x = self.x + actual_width - scroll_bar_w - 2.0;
+                if usable_h > 4.0 {
+                    let scroll_bar_w = 3.0;
+                    let scroll_bar_x = self.x + actual_width - scroll_bar_w - 2.0;
 
-                let thumb_h = ((usable_h / h_content) * usable_h).clamp(16.0, usable_h);
-                let max_scroll = (h_content - usable_h).max(1.0);
-                let scroll_percent = (scroll_y / max_scroll).clamp(0.0, 1.0);
-                let thumb_y =
-                    self.y + self.style.padding.top + scroll_percent * (usable_h - thumb_h);
+                    let min_thumb = usable_h.min(16.0);
+                    let thumb_h = ((usable_h / h_content) * usable_h).clamp(min_thumb, usable_h);
+                    let max_scroll = (h_content - usable_h).max(1.0);
+                    let scroll_percent = (scroll_y / max_scroll).clamp(0.0, 1.0);
+                    let thumb_y =
+                        self.y + self.style.padding.top + scroll_percent * (usable_h - thumb_h);
 
-                self.ui
-                    .draws
-                    .push(DrawCommand::OverlayRect(OverlayRectDraw {
-                        x: scroll_bar_x,
-                        y: thumb_y,
-                        width: scroll_bar_w,
-                        height: thumb_h,
-                        color: Color::rgba(1.0, 1.0, 1.0, 0.4),
-                        clip: [self.x, self.y, actual_width, h_box],
-                    }));
+                    self.ui
+                        .draws
+                        .push(DrawCommand::OverlayRect(OverlayRectDraw {
+                            x: scroll_bar_x,
+                            y: thumb_y,
+                            width: scroll_bar_w,
+                            height: thumb_h,
+                            color: Color::rgba(1.0, 1.0, 1.0, 0.4),
+                            clip: [self.x, self.y, actual_width, h_box],
+                        }));
+                }
             }
         }
 

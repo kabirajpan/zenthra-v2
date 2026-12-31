@@ -128,8 +128,19 @@ pub fn create_raw_rgba_resources(
     w: u32,
     h: u32,
 ) -> (wgpu::Texture, wgpu::BindGroup, u32, u32) {
-    let safe_w = w.max(1);
-    let safe_h = h.max(1);
+    let mut safe_w = w.max(1);
+    let mut safe_h = h.max(1);
+    let max_tex = device.limits().max_texture_dimension_2d.max(2048);
+    let mut scaled_rgba: Option<Vec<u8>> = None;
+    if safe_w > max_tex || safe_h > max_tex {
+        if let Some(img) = image::RgbaImage::from_raw(safe_w, safe_h, rgba.to_vec()) {
+            let resized = image::DynamicImage::ImageRgba8(img).thumbnail(max_tex, max_tex).to_rgba8();
+            safe_w = resized.width().max(1);
+            safe_h = resized.height().max(1);
+            scaled_rgba = Some(resized.into_raw());
+        }
+    }
+    let final_rgba = scaled_rgba.as_deref().unwrap_or(rgba);
     let size = wgpu::Extent3d {
         width: safe_w,
         height: safe_h,
@@ -147,7 +158,7 @@ pub fn create_raw_rgba_resources(
         view_formats: &[],
     });
 
-    update_raw_rgba_texture(queue, &texture, rgba, safe_w, safe_h);
+    update_raw_rgba_texture(queue, &texture, final_rgba, safe_w, safe_h);
 
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -193,11 +204,17 @@ pub fn update_raw_rgba_texture(
         depth_or_array_layers: 1,
     };
     let expected_len = (safe_w * safe_h * 4) as usize;
-    let upload_slice = if rgba.len() >= expected_len {
-        &rgba[..expected_len]
+    let padded: Option<Vec<u8>> = if rgba.len() < expected_len {
+        let mut buf = vec![0u8; expected_len];
+        let copy_len = rgba.len();
+        if copy_len > 0 {
+            buf[..copy_len].copy_from_slice(rgba);
+        }
+        Some(buf)
     } else {
-        rgba
+        None
     };
+    let upload_slice = padded.as_deref().unwrap_or(&rgba[..expected_len]);
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture,

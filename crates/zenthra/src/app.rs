@@ -708,6 +708,12 @@ impl App {
                     wgpu::CurrentSurfaceTexture::Success(t)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
                     wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                        let poll_mode = if cfg!(target_os = "android") {
+                            wgpu::PollType::Poll
+                        } else {
+                            wgpu::PollType::wait_indefinitely()
+                        };
+                        let _ = device.poll(poll_mode);
                         frame.window.gpu.surface.configure(&device, config);
                         return true;
                     }

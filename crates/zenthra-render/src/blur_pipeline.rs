@@ -280,7 +280,10 @@ impl BlurPipeline {
             BlurSrcTex::Mip(idx) => &cache.mips_bg[idx],
         };
 
-        let mut pool = cache.uniform_pool.lock().expect("BlurUniformPool poisoned");
+        let mut pool = cache
+            .uniform_pool
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let idx = pool.cursor;
         pool.cursor += 1;
         if idx >= pool.slots.len() {
