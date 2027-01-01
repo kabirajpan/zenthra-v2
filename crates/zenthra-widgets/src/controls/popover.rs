@@ -198,10 +198,16 @@ impl<'u, 'a> PopoverBuilder<'u, 'a> {
     }
 
     /// Renders the popover overlay anchored to the trigger widget.
+    #[inline(always)]
     pub fn show<F>(self, f: F) -> Response
     where
         F: FnOnce(&mut Ui),
     {
+        let mut f = Some(f);
+        self.show_dyn(&mut f)
+    }
+
+    fn show_dyn(self, f: &mut dyn crate::ui::UiOnceContent) -> Response {
         // 1. Locate anchor widget rect from layout cache
         let anchor_rect = self
             .ui
@@ -289,9 +295,7 @@ impl<'u, 'a> PopoverBuilder<'u, 'a> {
                 container = container.backdrop_blur(radius);
             }
 
-            let resp = container.show(|ui| {
-                f(ui);
-            });
+            let resp = container.show_dyn(f);
             clicked_inside = resp.clicked;
         });
 
@@ -307,6 +311,7 @@ impl<'u, 'a> PopoverBuilder<'u, 'a> {
     }
 
     /// Renders the popover and automatically dismisses `is_open` when clicking outside both the popover and trigger anchor.
+    #[inline]
     pub fn show_toggle<F>(self, is_open: &mut bool, f: F) -> Response
     where
         F: FnOnce(&mut Ui),

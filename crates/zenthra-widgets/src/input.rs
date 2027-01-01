@@ -12,6 +12,26 @@ const CTRL_STATE_KEY: Id = Id::from_u64(0xFEED_C071);
 const SHIFT_STATE_KEY: Id = Id::from_u64(0xFEED_581F);
 const ALT_STATE_KEY: Id = Id::from_u64(0xFEED_A170);
 
+thread_local! {
+    static IME_PREEDIT_MAP: std::cell::RefCell<std::collections::HashMap<Id, String>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+pub(crate) fn set_ime_preedit(id: Id, text: String) {
+    IME_PREEDIT_MAP.with(|m| {
+        let mut map = m.borrow_mut();
+        if text.is_empty() {
+            map.remove(&id);
+        } else {
+            map.insert(id, text);
+        }
+    });
+}
+
+pub(crate) fn get_ime_preedit(id: Id) -> String {
+    IME_PREEDIT_MAP.with(|m| m.borrow().get(&id).cloned().unwrap_or_default())
+}
+
 fn get_selection_bounds(anchor: Option<usize>, cursor: usize, len: usize) -> (usize, usize, bool) {
     if let Some(a) = anchor {
         if a != cursor {
@@ -608,6 +628,7 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                         _ => {}
                     },
                     PlatformEvent::CharTyped(c) if is_focused => {
+                        set_ime_preedit(self.id, String::new());
                         match *c {
                             '\u{1}' => {
                                 // Ctrl+A
@@ -963,12 +984,21 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                                 .dispatch_event(self.id, crate::ui::WidgetEvent::Submit);
                         }
                         winit::keyboard::KeyCode::Escape => {
+                            set_ime_preedit(self.id, String::new());
                             self.ui.focused_id = None;
                             self.ui.hide_soft_keyboard();
                             self.ui.consume_back();
                         }
                         _ => {}
                     },
+                    PlatformEvent::ImePreedit(preedit) if is_focused => {
+                        set_ime_preedit(self.id, preedit.clone());
+                        needs_auto_scroll = true;
+                        self.ui
+                            .interaction_state
+                            .insert(self.id, self.ui.elapsed_time);
+                        self.ui.needs_redraw = true;
+                    }
                     PlatformEvent::MouseWheel { delta_x, delta_y } if is_hovered => {
                         let _id = self.id;
                         let (mut sx, sy) =
@@ -994,6 +1024,8 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
             if self.ui.clicked && is_hovered {
                 self.ui.focused_id = Some(self.id);
                 self.ui.show_soft_keyboard();
+                self.ui
+                    .set_ime_cursor_area(actual_x, actual_y, w_box, h_box);
                 needs_auto_scroll = true;
                 self.ui
                     .dispatch_event(self.id, crate::ui::WidgetEvent::Click);
@@ -1135,6 +1167,8 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
             self.ui.cursor_state.insert(self.id, cursor_index);
 
             if changed {
+                self.ui
+                    .set_ime_cursor_area(actual_x, actual_y, w_box, h_box);
                 self.ui.dispatch_event(
                     self.id,
                     crate::ui::WidgetEvent::Change(crate::ui::EventValue::String(
@@ -1142,6 +1176,8 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                     )),
                 );
             }
+        } else {
+            set_ime_preedit(self.id, String::new());
         }
 
         // --- 3. Re-Measure if content changed ---
@@ -1306,7 +1342,25 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
         self.ui.draws.push(DrawCommand::Rect(RectDraw { instance }));
 
         // --- 5. Render Text ---
-        let (text_to_draw, draw_color) = if self.buffer.is_empty() && self.placeholder.is_some() {
+        let active_preedit = if is_focused {
+            get_ime_preedit(self.id)
+        } else {
+            String::new()
+        };
+        let composed_preview = if !active_preedit.is_empty() {
+            let safe_cur = cursor_index.min(self.buffer.len());
+            Some(format!(
+                "{}{}{}",
+                &self.buffer[..safe_cur],
+                active_preedit,
+                &self.buffer[safe_cur..]
+            ))
+        } else {
+            None
+        };
+        let (text_to_draw, draw_color) = if let Some(ref composed) = composed_preview {
+            (composed.as_str(), self.text_style.color)
+        } else if self.buffer.is_empty() && self.placeholder.is_some() {
             (
                 self.placeholder.as_deref().unwrap_or(""),
                 self.placeholder_color
@@ -1319,12 +1373,15 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
         let mut clean_text_style = self.text_style.clone();
         clean_text_style.highlight_color = None;
 
+        let inner_h = (h_box - self.style.padding.vertical()).max(h_content);
+        let text_y = self.y + self.style.padding.top + ((inner_h - h_content) * 0.5).max(0.0);
+
         let mut text_builder = TextBuilder::new(self.ui, text_to_draw)
             .color(draw_color)
             .wrap(zenthra_text::prelude::TextWrap::None)
             .pos(
                 self.x + self.style.padding.left + start_offset_x - scroll_x,
-                self.y + self.style.padding.top,
+                text_y,
             )
             .clip_rect(self.x, self.y, w_box, h_box);
         text_builder.text_style = clean_text_style;
@@ -1351,7 +1408,7 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                 }
                 if let (Some(x0), Some(x1)) = (min_x, max_x) {
                     let sel_x = self.x + self.style.padding.left + start_offset_x + x0 - scroll_x;
-                    let sel_y = self.y + self.style.padding.top;
+                    let sel_y = text_y;
                     let sel_w = (x1 - x0).max(2.0);
                     let sel_color = self
                         .selection_color
@@ -1398,7 +1455,7 @@ impl<'u, 'a, 'b> InputBuilder<'u, 'a, 'b> {
                 }
 
                 let cx = lx + self.x + self.style.padding.left + start_offset_x - scroll_x;
-                let cy = self.y + self.style.padding.top;
+                let cy = text_y;
 
                 // Smart Blink: Solid while typing, blink when idle
                 let last_activity = *self.ui.interaction_state.get(&self.id).unwrap_or(&0.0);
@@ -1697,6 +1754,170 @@ mod tests {
                 inp.text_style.font_weight,
                 zenthra_text::prelude::FontWeight::Medium
             );
+        }
+    }
+
+    #[test]
+    fn test_multilang_utf8_and_ime_preedit() {
+        let mut scroll_state = HashMap::new();
+        let mut cursor_state = HashMap::new();
+        let mut interaction_state = HashMap::new();
+        let layout_cache = HashMap::new();
+        let mut next_layout_cache = HashMap::new();
+        let screen_layout_cache = HashMap::new();
+        let mut next_screen_layout_cache = HashMap::new();
+        let widget_window_map = HashMap::new();
+        let mut next_widget_window_map = HashMap::new();
+        let image_sizes = HashMap::new();
+
+        let id_key = "multilang_test_input";
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        use std::hash::{Hash, Hasher};
+        id_key.hash(&mut hasher);
+        let input_id = Id::from_u64(hasher.finish());
+
+        let mut text = String::new();
+        cursor_state.insert(input_id, 0);
+
+        // 1. Type mixed Arabic + Hindi + Japanese + Korean + Emoji via CharTyped
+        let typed_chars = "مرحبا नमस्ते 日本語 한국어 😊";
+        let events: Vec<zenthra_platform::event::PlatformEvent> = typed_chars
+            .chars()
+            .map(zenthra_platform::event::PlatformEvent::CharTyped)
+            .collect();
+        {
+            let mut ui = Ui::new(
+                800,
+                600,
+                1.0,
+                None,
+                events,
+                Some(input_id),
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
+                &image_sizes,
+            );
+            let res = ui.input_with_id(&mut text, id_key).show();
+            assert!(res.changed);
+            assert_eq!(text, typed_chars);
+            assert!(ui
+                .window_actions
+                .iter()
+                .any(|a| matches!(a, zenthra_platform::app::WindowAction::SetImeCursorArea { .. })));
+        }
+
+        // 2. Backspace deletes one full multibyte Unicode scalar (emoji) cleanly
+        {
+            let mut ui = Ui::new(
+                800,
+                600,
+                1.0,
+                None,
+                vec![zenthra_platform::event::PlatformEvent::KeyDown {
+                    key: winit::keyboard::KeyCode::Backspace,
+                }],
+                Some(input_id),
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
+                &image_sizes,
+            );
+            ui.input_with_id(&mut text, id_key).show();
+            assert_eq!(text, "مرحبا नमस्ते 日本語 한국어 ");
+        }
+
+        // 3. ImePreedit sets visual composing text without corrupting buffer, and Commit clears it
+        {
+            let mut ui = Ui::new(
+                800,
+                600,
+                1.0,
+                None,
+                vec![zenthra_platform::event::PlatformEvent::ImePreedit(
+                    "にほん".to_string(),
+                )],
+                Some(input_id),
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
+                &image_sizes,
+            );
+            ui.input_with_id(&mut text, id_key).show();
+            assert_eq!(super::get_ime_preedit(input_id), "にほん");
+            assert_eq!(text, "مرحبا नमस्ते 日本語 한국어 ");
+        }
+        {
+            let mut ui = Ui::new(
+                800,
+                600,
+                1.0,
+                None,
+                vec![
+                    zenthra_platform::event::PlatformEvent::ImePreedit(String::new()),
+                    zenthra_platform::event::PlatformEvent::CharTyped('日'),
+                ],
+                Some(input_id),
+                (0.0, 0.0),
+                false,
+                &mut scroll_state,
+                &mut cursor_state,
+                &mut interaction_state,
+                None,
+                None,
+                false,
+                false,
+                0.0,
+                &layout_cache,
+                &mut next_layout_cache,
+                &screen_layout_cache,
+                &mut next_screen_layout_cache,
+                &widget_window_map,
+                &mut next_widget_window_map,
+                &image_sizes,
+            );
+            ui.input_with_id(&mut text, id_key).show();
+            assert!(super::get_ime_preedit(input_id).is_empty());
+            assert_eq!(text, "مرحبا नमस्ते 日本語 한국어 日");
         }
     }
 }

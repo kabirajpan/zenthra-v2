@@ -1479,6 +1479,7 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                         _ => {}
                     },
                     PlatformEvent::CharTyped(c) if is_focused => {
+                        crate::input::set_ime_preedit(self.id, String::new());
                         if !is_ctrl_down && *c != '\r' && *c != '\n' {
                             if has_selection {
                                 self.buffer.drain(sel_start..sel_end);
@@ -1492,6 +1493,13 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
                                 .interaction_state
                                 .insert(self.id, self.ui.elapsed_time);
                         }
+                    }
+                    PlatformEvent::ImePreedit(preedit) if is_focused => {
+                        crate::input::set_ime_preedit(self.id, preedit.clone());
+                        self.ui
+                            .interaction_state
+                            .insert(self.id, self.ui.elapsed_time);
+                        self.ui.needs_redraw = true;
                     }
                     PlatformEvent::MouseWheel { delta_x, delta_y }
                         if effective_scrollable && is_hovered =>
@@ -1678,12 +1686,32 @@ impl<'u, 'a, 'b> TextAreaBuilder<'u, 'a, 'b> {
 
         // --- 5. Render Text (ALWAYS CLIPPED TO BOX) ---
         let pos_y = self.y + self.style.padding.top - scroll_y;
-        let display_text = if self.buffer.is_empty() {
+        let active_preedit = if is_focused {
+            crate::input::get_ime_preedit(self.id)
+        } else {
+            String::new()
+        };
+        let composed_preview = if !active_preedit.is_empty() {
+            let safe_cur = cursor_index.min(self.buffer.len());
+            Some(format!(
+                "{}{}{}",
+                &self.buffer[..safe_cur],
+                active_preedit,
+                &self.buffer[safe_cur..]
+            ))
+        } else {
+            None
+        };
+        let display_text = if let Some(ref composed) = composed_preview {
+            composed.as_str()
+        } else if self.buffer.is_empty() {
             self.placeholder.as_deref().unwrap_or("")
         } else {
             &self.buffer
         };
-        let display_color = if self.buffer.is_empty() {
+        let display_color = if composed_preview.is_some() {
+            self.text_style.color
+        } else if self.buffer.is_empty() {
             self.placeholder_color
                 .unwrap_or(Color::rgba(1.0, 1.0, 1.0, 0.4))
         } else {

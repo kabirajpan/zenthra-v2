@@ -88,10 +88,16 @@ impl<'u, 'a> StackBuilder<'u, 'a> {
         self
     }
 
-    pub fn show<F>(mut self, f: F)
+    #[inline(always)]
+    pub fn show<F>(self, f: F)
     where
         F: FnOnce(&mut Ui),
     {
+        let mut f = Some(f);
+        self.show_dyn(&mut f);
+    }
+
+    fn show_dyn(mut self, f: &mut dyn crate::ui::UiOnceContent) {
         let id = self.id;
         let start_x = self.ui.cursor_x;
         let start_y = self.ui.cursor_y;
@@ -176,7 +182,7 @@ impl<'u, 'a> StackBuilder<'u, 'a> {
         }
 
         // -- Run Children --
-        f(self.ui);
+        f.call_once(self.ui);
 
         // -- Restore Stacks and Environment --
         self.ui.semantic_stack.pop();

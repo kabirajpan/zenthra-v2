@@ -200,13 +200,19 @@ impl TextOptions {
             .style(self.font_style.into());
 
         if let Some(ref family) = self.font_family {
-            let family_enum = match family.to_lowercase().as_str() {
-                "sans-serif" => cosmic_text::Family::SansSerif,
-                "serif" => cosmic_text::Family::Serif,
-                "monospace" => cosmic_text::Family::Monospace,
-                _ => cosmic_text::Family::Name(family),
-            };
-            attrs = attrs.family(family_enum);
+            if family.eq_ignore_ascii_case("moderniz") {
+                attrs = attrs
+                    .family(cosmic_text::Family::Name("MODERNIZ"))
+                    .weight(cosmic_text::Weight::BLACK);
+            } else {
+                let family_enum = match family.to_lowercase().as_str() {
+                    "sans-serif" => cosmic_text::Family::SansSerif,
+                    "serif" => cosmic_text::Family::Serif,
+                    "monospace" => cosmic_text::Family::Monospace,
+                    _ => cosmic_text::Family::Name(family),
+                };
+                attrs = attrs.family(family_enum);
+            }
         }
 
         attrs

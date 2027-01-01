@@ -19,3 +19,5 @@ glam         = { workspace = true }
 rustc-hash   = { workspace = true }
 log          = { workspace = true }
 unicode-script = "0.5"
+skrifa       = "0.40"
+tiny-skia    = "0.12"

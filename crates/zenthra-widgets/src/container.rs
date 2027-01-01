@@ -281,10 +281,19 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
         self
     }
 
-    pub fn show<F>(mut self, f: F) -> zenthra_core::Response
+    #[inline(always)]
+    pub fn show<F>(self, f: F) -> zenthra_core::Response
     where
         F: FnOnce(&mut Ui),
     {
+        let mut f = Some(f);
+        self.show_dyn(&mut f)
+    }
+
+    pub(crate) fn show_dyn(
+        mut self,
+        f: &mut dyn crate::ui::UiOnceContent,
+    ) -> zenthra_core::Response {
         // 1. Capture style values and own ID
         let id = self.id;
         let width = self.style.width;
@@ -468,7 +477,7 @@ impl<'u, 'a> ContainerBuilder<'u, 'a> {
             self.ui.active_overlay_stack.push(id);
         }
 
-        f(self.ui);
+        f.call_once(self.ui);
 
         if self.is_overlay {
             self.ui.active_overlay_stack.pop();

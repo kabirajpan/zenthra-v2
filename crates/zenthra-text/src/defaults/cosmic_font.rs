@@ -188,10 +188,10 @@ impl cosmic_text::Fallback for ZenthraFallback {
             "Roboto",
             "Noto Sans",
             "Moderniz",
-            "Symbols Nerd Font",
             "Noto Color Emoji",
             "Apple Color Emoji",
             "Segoe UI Emoji",
+            "Symbols Nerd Font",
             "DejaVu Sans",
             "Liberation Sans",
             "Arial",
@@ -203,8 +203,92 @@ impl cosmic_text::Fallback for ZenthraFallback {
         &[]
     }
 
-    fn script_fallback(&self, _script: unicode_script::Script, _locale: &str) -> &[&'static str] {
-        &[]
+    fn script_fallback(&self, script: unicode_script::Script, _locale: &str) -> &[&'static str] {
+        use unicode_script::Script;
+        match script {
+            Script::Arabic | Script::Syriac => &[
+                "Noto Naskh Arabic",
+                "Noto Sans Arabic",
+                "Noto Sans Arabic UI",
+                "Geeza Pro",
+                "Segoe UI",
+                "Tahoma",
+                "Arial",
+            ],
+            Script::Hebrew => &[
+                "Noto Sans Hebrew",
+                "Arial Hebrew",
+                "Segoe UI",
+                "Tahoma",
+            ],
+            Script::Devanagari => &[
+                "Noto Sans Devanagari",
+                "Noto Sans Devanagari UI",
+                "Nirmala UI",
+                "Kohinoor Devanagari",
+                "FreeSans",
+            ],
+            Script::Bengali => &[
+                "Noto Sans Bengali",
+                "Noto Sans Bengali UI",
+                "Nirmala UI",
+                "Kohinoor Bangla",
+            ],
+            Script::Tamil => &[
+                "Noto Sans Tamil",
+                "Noto Sans Tamil UI",
+                "Nirmala UI",
+                "Tamil Sangam MN",
+            ],
+            Script::Telugu => &[
+                "Noto Sans Telugu",
+                "Noto Sans Telugu UI",
+                "Nirmala UI",
+                "Kohinoor Telugu",
+            ],
+            Script::Gujarati => &["Noto Sans Gujarati", "Nirmala UI", "Gujarati Sangam MN"],
+            Script::Gurmukhi => &["Noto Sans Gurmukhi", "Nirmala UI", "Gurmukhi MN"],
+            Script::Kannada => &["Noto Sans Kannada", "Nirmala UI", "Kannada Sangam MN"],
+            Script::Malayalam => &["Noto Sans Malayalam", "Nirmala UI", "Malayalam Sangam MN"],
+            Script::Oriya => &["Noto Sans Oriya", "Nirmala UI", "Oriya Sangam MN"],
+            Script::Thai => &[
+                "Noto Sans Thai",
+                "Noto Sans Thai UI",
+                "Leelawadee UI",
+                "Thonburi",
+                "Garuda",
+            ],
+            Script::Lao => &["Noto Sans Lao", "Leelawadee UI", "Lao MN"],
+            Script::Khmer => &["Noto Sans Khmer", "Khmer OS", "Khmer Sangam MN", "Leelawadee UI"],
+            Script::Myanmar => &["Noto Sans Myanmar", "Myanmar MN", "Myanmar Text"],
+            Script::Tibetan => &["Noto Serif Tibetan", "Microsoft Himalaya", "Kailasa"],
+            Script::Ethiopic => &["Noto Sans Ethiopic", "Nyala", "Kefa"],
+            Script::Georgian => &["Noto Sans Georgian", "Sylfaen"],
+            Script::Armenian => &["Noto Sans Armenian", "Mshtakan", "Sylfaen"],
+            Script::Greek => &["Roboto", "Noto Sans", "Segoe UI", "DejaVu Sans"],
+            Script::Han | Script::Hiragana | Script::Katakana => &[
+                "Noto Sans CJK JP",
+                "Noto Sans CJK SC",
+                "Noto Sans CJK TC",
+                "Yu Gothic",
+                "Hiragino Sans",
+                "PingFang SC",
+                "Microsoft YaHei",
+            ],
+            Script::Hangul => &[
+                "Noto Sans CJK KR",
+                "Malgun Gothic",
+                "Apple SD Gothic Neo",
+            ],
+            Script::Cyrillic => &[
+                "Roboto",
+                "Noto Sans",
+                "Segoe UI",
+                "DejaVu Sans",
+                "Liberation Sans",
+            ],
+            _ => &[],
+        }
     }
 }
 
@@ -227,6 +311,7 @@ impl CosmicFontProvider {
             let _ = db.load_font_file("/system/fonts/NotoColorEmojiCompat.ttf");
             let _ = db.load_fonts_dir("/system/fonts");
             let _ = db.load_fonts_dir("/product/fonts");
+            let _ = db.load_fonts_dir("/system_ext/fonts");
         }
         let _ = db.load_font_data(include_bytes!("../../assets/fonts/Moderniz.otf").to_vec());
 
@@ -412,6 +497,148 @@ impl CosmicFontProvider {
     }
 }
 
+fn preferred_emoji_family(db: &cosmic_text::fontdb::Database) -> Option<&'static str> {
+    for &fam in &["Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji"] {
+        if db
+            .faces()
+            .any(|f| f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(fam)))
+        {
+            return Some(fam);
+        }
+    }
+    None
+}
+
+fn is_base_emoji_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{1F000}'..='\u{1FAFF}'
+            | '\u{231A}'..='\u{231B}'
+            | '\u{23E9}'..='\u{23F3}'
+            | '\u{23F8}'..='\u{23FA}'
+            | '\u{25FD}'..='\u{25FE}'
+            | '\u{2614}'..='\u{2615}'
+            | '\u{2648}'..='\u{2653}'
+            | '\u{267F}'
+            | '\u{2693}'
+            | '\u{26A1}'
+            | '\u{26AA}'..='\u{26AB}'
+            | '\u{26BD}'..='\u{26BE}'
+            | '\u{26C4}'..='\u{26C5}'
+            | '\u{26CE}'
+            | '\u{26D4}'
+            | '\u{26EA}'
+            | '\u{26F2}'..='\u{26F3}'
+            | '\u{26F5}'
+            | '\u{26FA}'
+            | '\u{26FD}'
+            | '\u{2705}'
+            | '\u{270A}'..='\u{270B}'
+            | '\u{2728}'
+            | '\u{274C}'
+            | '\u{274E}'
+            | '\u{2753}'..='\u{2755}'
+            | '\u{2757}'
+            | '\u{2764}'
+            | '\u{2795}'..='\u{2797}'
+            | '\u{27B0}'
+            | '\u{27BF}'
+            | '\u{2B1B}'..='\u{2B1C}'
+            | '\u{2B50}'
+            | '\u{2B55}'
+    )
+}
+
+fn is_emoji_join_or_mod(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{FE0F}' | '\u{200D}' | '\u{20E3}' | '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0020}'..='\u{E007F}'
+    )
+}
+
+fn set_buffer_text_with_emoji(
+    fs: &FontSystem,
+    buffer: &mut Buffer,
+    text: &str,
+    base_attrs: &cosmic_text::Attrs<'_>,
+) {
+    if text.is_ascii() {
+        buffer.set_text(text, base_attrs, Shaping::Advanced, None);
+        return;
+    }
+    let Some(emoji_fam) = preferred_emoji_family(fs.db()) else {
+        buffer.set_text(text, base_attrs, Shaping::Advanced, None);
+        return;
+    };
+    let mut chars: Vec<(usize, char)> = text.char_indices().collect();
+    if chars.is_empty() {
+        buffer.set_text(text, base_attrs, Shaping::Advanced, None);
+        return;
+    }
+    let mut char_is_emoji = vec![false; chars.len()];
+    for (i, &(_, ch)) in chars.iter().enumerate() {
+        if is_base_emoji_char(ch) {
+            char_is_emoji[i] = true;
+        } else if ch == '\u{FE0F}' && i > 0 {
+            char_is_emoji[i] = true;
+            char_is_emoji[i - 1] = true;
+        } else if ch == '\u{20E3}' && i > 0 {
+            char_is_emoji[i] = true;
+            char_is_emoji[i - 1] = true;
+            if i >= 2 && chars[i - 1].1 == '\u{FE0F}' {
+                char_is_emoji[i - 2] = true;
+            }
+        } else if is_emoji_join_or_mod(ch) && i > 0 && char_is_emoji[i - 1] {
+            char_is_emoji[i] = true;
+        }
+    }
+    // Propagate through ZWJ when followed by another emoji-like base
+    for i in 1..chars.len().saturating_sub(1) {
+        if chars[i].1 == '\u{200D}' && (char_is_emoji[i - 1] || char_is_emoji[i + 1]) {
+            char_is_emoji[i] = true;
+            char_is_emoji[i + 1] = true;
+        }
+    }
+    let _ = &mut chars;
+    if !char_is_emoji.iter().any(|&v| v) {
+        buffer.set_text(text, base_attrs, Shaping::Advanced, None);
+        return;
+    }
+
+    let emoji_attrs = cosmic_text::Attrs::new()
+        .family(cosmic_text::Family::Name(emoji_fam))
+        .weight(cosmic_text::Weight::NORMAL)
+        .style(cosmic_text::Style::Normal);
+
+    let mut spans: Vec<(&str, cosmic_text::Attrs<'_>)> = Vec::new();
+    let mut run_start = chars[0].0;
+    let mut cur_flag = char_is_emoji[0];
+    for i in 1..chars.len() {
+        if char_is_emoji[i] != cur_flag {
+            let end_b = chars[i].0;
+            spans.push((
+                &text[run_start..end_b],
+                if cur_flag {
+                    emoji_attrs.clone()
+                } else {
+                    base_attrs.clone()
+                },
+            ));
+            run_start = end_b;
+            cur_flag = char_is_emoji[i];
+        }
+    }
+    spans.push((
+        &text[run_start..],
+        if cur_flag {
+            emoji_attrs
+        } else {
+            base_attrs.clone()
+        },
+    ));
+    buffer.set_rich_text(spans, base_attrs, Shaping::Advanced, None);
+}
+
 fn shape_with_buffer(
     fs: &mut FontSystem,
     buffer: &mut Buffer,
@@ -446,7 +673,8 @@ fn shape_with_buffer(
         && options.wrap == TextWrap::None
     {
         let max_w = options.max_width.unwrap();
-        buffer.set_text(text, &options.as_attrs(), Shaping::Advanced, None);
+        let attrs = options.as_attrs();
+        set_buffer_text_with_emoji(fs, buffer, text, &attrs);
         buffer.shape_until_scroll(fs, false);
         let mut original_w = 0.0f32;
         for run in buffer.layout_runs() {
@@ -462,7 +690,7 @@ fn shape_with_buffer(
             while low <= high {
                 let mid = (low + high) / 2;
                 let test_str = format!("{}...", &chars[0..mid].iter().collect::<String>());
-                buffer.set_text(&test_str, &options.as_attrs(), Shaping::Advanced, None);
+                set_buffer_text_with_emoji(fs, buffer, &test_str, &attrs);
                 buffer.shape_until_scroll(fs, false);
                 let mut test_w = 0.0f32;
                 for run in buffer.layout_runs() {
@@ -488,7 +716,8 @@ fn shape_with_buffer(
         }
     }
 
-    buffer.set_text(&final_text, &options.as_attrs(), Shaping::Advanced, None);
+    let base_attrs = options.as_attrs();
+    set_buffer_text_with_emoji(fs, buffer, &final_text, &base_attrs);
 
     // Apply alignment before final layout
     if let Some(alignment) = options.align {
@@ -728,5 +957,26 @@ mod tests {
         SHAPE_CACHE.with(|cell| {
             assert!(cell.borrow().entry_count <= 2048);
         });
+    }
+
+    #[test]
+    fn test_moderniz_font_family_resolves_for_after_motion() {
+        let mut provider = CosmicFontProvider::new();
+        let mut opts = TextOptions::default();
+        opts.font_family = Some("MODERNIZ".to_string());
+        opts.font_size = 14.0;
+        let buffer = provider.shape("After Motion", &opts);
+        let glyphs = buffer.glyphs();
+        assert_eq!(glyphs.len(), "After Motion".len());
+        let first_fid = glyphs[0].key.font_id;
+        assert!(glyphs.iter().all(|g| g.key.font_id == first_fid));
+        let fs_arc = provider.font_system();
+        let fs = fs_arc.lock().unwrap();
+        let face = fs.db().face(first_fid).unwrap();
+        assert!(
+            face.families.iter().any(|(n, _)| n.eq_ignore_ascii_case("MODERNIZ")),
+            "expected MODERNIZ face, got {:?}",
+            face.families
+        );
     }
 }

@@ -152,10 +152,16 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
         self
     }
 
+    #[inline(always)]
     pub fn show<F>(self, content: F) -> Response
     where
         F: FnOnce(&mut Ui),
     {
+        let mut content = Some(content);
+        self.show_dyn(&mut content)
+    }
+
+    fn show_dyn(self, content: &mut dyn crate::ui::UiOnceContent) -> Response {
         let id = self.id;
         let z_key = crate::ui::z_key(id);
         let modal_key = crate::ui::modal_key(id);
@@ -433,7 +439,7 @@ impl<'u, 'a, 'b> FloatingWindowBuilder<'u, 'a, 'b> {
                     .fill_x()
                     .fill_y()
                     .padding_all(15.0)
-                    .show(content);
+                    .show_dyn(content);
             });
         });
 

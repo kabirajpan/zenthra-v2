@@ -7,7 +7,7 @@ use winit::{
     window::WindowId,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WindowAction {
     Drag,
     Minimize,
@@ -19,6 +19,7 @@ pub enum WindowAction {
     SetPosition(i32, i32),
     SetCursorHitTest(bool),
     SetImeAllowed(bool),
+    SetImeCursorArea { x: f32, y: f32, w: f32, h: f32 },
 }
 
 pub struct Frame<'a> {
@@ -315,6 +316,12 @@ impl AppRunner {
                 }
                 WindowAction::SetImeAllowed(allowed) => {
                     window.winit_window.set_ime_allowed(allowed);
+                }
+                WindowAction::SetImeCursorArea { x, y, w, h } => {
+                    window.winit_window.set_ime_cursor_area(
+                        winit::dpi::LogicalPosition::new(x, y),
+                        winit::dpi::LogicalSize::new(w.max(1.0), h.max(1.0)),
+                    );
                 }
             }
         }
@@ -772,7 +779,15 @@ impl ApplicationHandler for AppRunner {
                     w.request_redraw();
                 }
             }
+            WindowEvent::Ime(winit::event::Ime::Preedit(text, _)) => {
+                self.pending_events.push(PlatformEvent::ImePreedit(text));
+                if let Some(w) = &mut self.window {
+                    w.request_redraw();
+                }
+            }
             WindowEvent::Ime(winit::event::Ime::Commit(text)) => {
+                self.pending_events
+                    .push(PlatformEvent::ImePreedit(String::new()));
                 for c in text.chars() {
                     if c == '\n' {
                         self.pending_events.push(PlatformEvent::KeyDown {

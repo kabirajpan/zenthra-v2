@@ -89,10 +89,15 @@ impl<'u, 'a> LazyContainerBuilder<'u, 'a> {
         self
     }
 
+    #[inline]
     pub fn show<F>(self, mut f: F)
     where
         F: FnMut(&mut Ui, usize),
     {
+        self.show_dyn(&mut f);
+    }
+
+    fn show_dyn(self, f: &mut dyn FnMut(&mut Ui, usize)) {
         use std::hash::{Hash, Hasher};
 
         // ── 1. Stable identity ────────────────────────────────────────────────

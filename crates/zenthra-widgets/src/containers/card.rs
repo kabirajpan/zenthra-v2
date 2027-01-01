@@ -108,10 +108,16 @@ impl<'u, 'a> CardBuilder<'u, 'a> {
         self
     }
 
+    #[inline(always)]
     pub fn show<F>(self, f: F) -> Response
     where
         F: FnOnce(&mut Ui),
     {
+        let mut f = Some(f);
+        self.show_dyn(&mut f)
+    }
+
+    fn show_dyn(self, f: &mut dyn crate::ui::UiOnceContent) -> Response {
         let mut container = self.ui.container().id(self.id).style(self.style);
 
         if self.is_row {
@@ -133,7 +139,7 @@ impl<'u, 'a> CardBuilder<'u, 'a> {
         container.hover_state = self.hover_state;
         container.active_state = self.active_state;
 
-        container.show(f)
+        container.show_dyn(f)
     }
 }
 

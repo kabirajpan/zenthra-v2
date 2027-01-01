@@ -26,6 +26,7 @@ pub enum PlatformEvent {
         key: KeyCode,
     },
     CharTyped(char),
+    ImePreedit(String),
     Touch {
         id: u64,
         phase: TouchPhase,

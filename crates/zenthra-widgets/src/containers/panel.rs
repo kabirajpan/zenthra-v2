@@ -133,10 +133,16 @@ impl<'u, 'a, 'b> PanelBuilder<'u, 'a, 'b> {
         self
     }
 
-    pub fn show<F>(mut self, f: F) -> Response
+    #[inline(always)]
+    pub fn show<F>(self, f: F) -> Response
     where
         F: FnOnce(&mut Ui),
     {
+        let mut f = Some(f);
+        self.show_dyn(&mut f)
+    }
+
+    fn show_dyn(mut self, f: &mut dyn crate::ui::UiOnceContent) -> Response {
         let is_collapsible = self.collapsed.is_some();
         let mut is_collapsed = self.collapsed.as_deref().copied().unwrap_or(false);
 
@@ -268,7 +274,7 @@ impl<'u, 'a, 'b> PanelBuilder<'u, 'a, 'b> {
                             body_padding.bottom,
                             body_padding.left,
                         )
-                        .show(f);
+                        .show_dyn(f);
                 }
             });
 

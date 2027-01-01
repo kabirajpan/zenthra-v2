@@ -89,11 +89,16 @@ impl<'u, 'a> MenuBarBuilder<'u, 'a> {
         Self { ui, style }
     }
 
-    /// Renders the horizontal menu bar container and executes child menu builders
+    #[inline(always)]
     pub fn show<F>(self, f: F)
     where
         F: FnOnce(&mut Ui),
     {
+        let mut f = Some(f);
+        self.show_dyn(&mut f);
+    }
+
+    fn show_dyn(self, f: &mut dyn crate::ui::UiOnceContent) {
         // Reset menu depth for this frame
         self.ui.interaction_state.insert(MENU_DEPTH_KEY, 0.0);
 
@@ -118,9 +123,7 @@ impl<'u, 'a> MenuBarBuilder<'u, 'a> {
             container.style.bg = Some(default_bg);
         }
 
-        container.show(|ui| {
-            f(ui);
-        });
+        container.show_dyn(f);
     }
 }
 
@@ -297,10 +300,16 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
         self
     }
 
+    #[inline(always)]
     pub fn show<F>(self, f: F)
     where
         F: FnOnce(&mut Ui),
     {
+        let mut f = Some(f);
+        self.show_dyn(&mut f);
+    }
+
+    fn show_dyn(self, f: &mut dyn crate::ui::UiOnceContent) {
         let depth = self
             .ui
             .interaction_state
@@ -316,10 +325,7 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
         }
     }
 
-    fn show_toplevel<F>(self, f: F)
-    where
-        F: FnOnce(&mut Ui),
-    {
+    fn show_toplevel(self, f: &mut dyn crate::ui::UiOnceContent) {
         let active_menu_id = self
             .ui
             .interaction_state
@@ -692,7 +698,7 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
 
                 container.show(|ui| {
                     ui.interaction_state.insert(MENU_DEPTH_KEY, 1.0);
-                    f(ui);
+                    f.call_once(ui);
                     ui.interaction_state.insert(MENU_DEPTH_KEY, 0.0);
                     ui.interaction_state.remove(&CURRENT_MENU_ITEM_WIDTH_KEY);
                     ui.interaction_state.remove(&CURRENT_MENU_X_KEY);
@@ -740,10 +746,7 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
         }
     }
 
-    fn show_submenu<F>(self, depth: usize, f: F)
-    where
-        F: FnOnce(&mut Ui),
-    {
+    fn show_submenu(self, depth: usize, f: &mut dyn crate::ui::UiOnceContent) {
         let sub_depth = depth.max(1);
         let active_key = get_submenu_key(sub_depth);
 
@@ -1135,7 +1138,7 @@ impl<'u, 'a> MenuBuilder<'u, 'a> {
                 container.show(|ui| {
                     ui.interaction_state
                         .insert(MENU_DEPTH_KEY, (sub_depth + 1) as f32);
-                    f(ui);
+                    f.call_once(ui);
                     ui.interaction_state
                         .insert(MENU_DEPTH_KEY, sub_depth as f32);
                 });

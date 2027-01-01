@@ -525,11 +525,7 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
 
     /// Formats the raw numeric value into a string for editing
     pub fn format_raw(val: f64, precision: usize) -> String {
-        if N::is_integer() || precision == 0 {
-            format!("{:.0}", val.round())
-        } else {
-            format!("{:.1$}", val, precision)
-        }
+        format_raw_val(val, precision, N::is_integer())
     }
 
     /// Formats the display label including prefix and suffix
@@ -540,6 +536,79 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
 
     /// Renders the widget and handles mouse dragging & direct text typing
     pub fn show(self) -> Response {
+        fn snap_numeric<N: NumericValue>(v: f64) -> f64 {
+            N::from_f64(v).to_f64()
+        }
+
+        let core = DragValueCore {
+            ui: self.ui,
+            value: self.value.to_f64(),
+            is_integer: N::is_integer(),
+            snap: snap_numeric::<N>,
+            id: self.id,
+            min: self.min,
+            max: self.max,
+            speed: self.speed,
+            step: self.step,
+            precision: self.precision,
+            prefix: self.prefix,
+            suffix: self.suffix,
+            style: self.style,
+            text_style: self.text_style,
+            focus_border: self.focus_border,
+            prefix_color: self.prefix_color,
+            suffix_color: self.suffix_color,
+            align: self.align,
+            hover_state: self.hover_state,
+            active_state: self.active_state,
+        };
+        let (res, new_val) = core.show();
+        if res.changed {
+            *self.value = N::from_f64(new_val);
+        }
+        res
+    }
+}
+
+#[inline]
+fn format_raw_val(val: f64, precision: usize, is_integer: bool) -> String {
+    if is_integer || precision == 0 {
+        format!("{:.0}", val.round())
+    } else {
+        format!("{:.1$}", val, precision)
+    }
+}
+
+struct DragValueCore<'u, 'a> {
+    ui: &'u mut Ui<'a>,
+    value: f64,
+    is_integer: bool,
+    snap: fn(f64) -> f64,
+    id: Id,
+    min: Option<f64>,
+    max: Option<f64>,
+    speed: f64,
+    step: Option<f64>,
+    precision: usize,
+    prefix: String,
+    suffix: String,
+    style: BoxStyle,
+    text_style: zenthra_text::prelude::TextStyle,
+    focus_border: Option<Border>,
+    prefix_color: Option<Color>,
+    suffix_color: Option<Color>,
+    align: Align,
+    hover_state: Option<crate::macros::WidgetStateOverrides>,
+    active_state: Option<crate::macros::WidgetStateOverrides>,
+}
+
+impl<'u, 'a> DragValueCore<'u, 'a> {
+    fn format_display(&self, val: f64) -> String {
+        let num_str = format_raw_val(val, self.precision, self.is_integer);
+        format!("{}{}{}", self.prefix, num_str, self.suffix)
+    }
+
+    fn show(mut self) -> (Response, f64) {
         let base_raw = self.id.raw() & 0x00FF_FFFF_FFFF_FFFF;
         let edit_mode_key = Id::from_u64((base_raw << 8) | 0x11);
         let drag_start_x_key = Id::from_u64((base_raw << 8) | 0x12);
@@ -646,9 +715,9 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
                     if let Some(max) = self.max {
                         clamped = clamped.min(max);
                     }
-                    let new_val = N::from_f64(clamped);
-                    if new_val != *self.value {
-                        *self.value = new_val;
+                    let new_val = (self.snap)(clamped);
+                    if new_val != self.value {
+                        self.value = new_val;
                         changed = true;
                     }
                 }
@@ -669,7 +738,7 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
             }
             let mut buffer = with_edit_buffers(|map| {
                 map.entry(self.id)
-                    .or_insert_with(|| Self::format_raw(self.value.to_f64(), self.precision))
+                    .or_insert_with(|| format_raw_val(self.value, self.precision, self.is_integer))
                     .clone()
             });
 
@@ -781,9 +850,9 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
                     if let Some(max) = self.max {
                         clamped = clamped.min(max);
                     }
-                    let new_val = N::from_f64(clamped);
-                    if new_val != *self.value {
-                        *self.value = new_val;
+                    let new_val = (self.snap)(clamped);
+                    if new_val != self.value {
+                        self.value = new_val;
                         changed = true;
                     }
                 }
@@ -917,13 +986,16 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
                 start_draw,
             );
 
-            return Response {
-                clicked: false,
-                hovered: is_hovered,
-                pressed: false,
-                submitted: commit,
-                changed,
-            };
+            return (
+                Response {
+                    clicked: false,
+                    hovered: is_hovered,
+                    pressed: false,
+                    submitted: commit,
+                    changed,
+                },
+                self.value,
+            );
         }
 
         // -------------------------------------------------------------
@@ -956,7 +1028,7 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
                 self.ui.interaction_state.insert(sel_all_key, 1.0);
                 self.ui.focused_id = Some(self.id);
 
-                let raw_str = Self::format_raw(self.value.to_f64(), self.precision);
+                let raw_str = format_raw_val(self.value, self.precision, self.is_integer);
                 with_edit_buffers(|map| {
                     map.insert(self.id, raw_str);
                 });
@@ -966,14 +1038,14 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
                 self.ui.active_drag = Some(ScrollDrag {
                     id: self.id,
                     start_mouse: self.ui.mouse_x,
-                    start_scroll: self.value.to_f64() as f32,
+                    start_scroll: self.value as f32,
                 });
                 self.ui
                     .interaction_state
                     .insert(drag_start_x_key, self.ui.mouse_x);
                 self.ui
                     .interaction_state
-                    .insert(drag_start_val_key, self.value.to_f64() as f32);
+                    .insert(drag_start_val_key, self.value as f32);
                 self.ui.interaction_state.insert(drag_moved_key, 0.0);
             }
         }
@@ -992,7 +1064,7 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
                 .interaction_state
                 .get(&drag_start_val_key)
                 .copied()
-                .unwrap_or(self.value.to_f64() as f32) as f64;
+                .unwrap_or(self.value as f32) as f64;
 
             let dx = (self.ui.mouse_x - start_mouse_x) as f64;
             let mut has_moved = self
@@ -1053,9 +1125,9 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
                     new_val = new_val.min(max);
                 }
 
-                let new_typed = N::from_f64(new_val);
-                if new_typed != *self.value {
-                    *self.value = new_typed;
+                let new_typed = (self.snap)(new_val);
+                if new_typed != self.value {
+                    self.value = new_typed;
                     changed = true;
                     self.ui.needs_redraw = true;
                 }
@@ -1085,7 +1157,7 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
                 self.ui.interaction_state.insert(sel_all_key, 1.0);
                 self.ui.focused_id = Some(self.id);
 
-                let raw_str = Self::format_raw(self.value.to_f64(), self.precision);
+                let raw_str = format_raw_val(self.value, self.precision, self.is_integer);
                 with_edit_buffers(|map| {
                     map.insert(self.id, raw_str);
                 });
@@ -1173,8 +1245,8 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
         }
 
         // 2. Measure & Draw Label (prefix + value + suffix)
-        let num_str = Self::format_raw(self.value.to_f64(), self.precision);
-        let display_label = self.format_display(self.value.to_f64());
+        let num_str = format_raw_val(self.value, self.precision, self.is_integer);
+        let display_label = self.format_display(self.value);
         let mut total_w = 0.0;
         let mut text_h = 14.0;
         let mut prefix_w = 0.0;
@@ -1301,7 +1373,7 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
         self.ui.register_semantic(
             SemanticNode::new(self.id, Role::Slider, Rect::new(x, y, w, h))
                 .with_label(display_label)
-                .with_value(self.value.to_f64() as f32),
+                .with_value(self.value as f32),
         );
 
         // 4. Advance Layout
@@ -1312,13 +1384,16 @@ impl<'u, 'a, 'b, N: NumericValue> DragValueBuilder<'u, 'a, 'b, N> {
             start_draw,
         );
 
-        Response {
-            clicked,
-            hovered: is_hovered,
-            pressed: is_active_drag || (self.ui.mouse_down && is_hovered),
-            submitted: false,
-            changed,
-        }
+        (
+            Response {
+                clicked,
+                hovered: is_hovered,
+                pressed: is_active_drag || (self.ui.mouse_down && is_hovered),
+                submitted: false,
+                changed,
+            },
+            self.value,
+        )
     }
 }
 

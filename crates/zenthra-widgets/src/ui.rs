@@ -156,6 +156,19 @@ pub(crate) fn bg_is_visible(bg: &zenthra_core::Background) -> bool {
     }
 }
 
+#[doc(hidden)]
+pub trait UiOnceContent {
+    fn call_once(&mut self, ui: &mut Ui);
+}
+
+impl<F: FnOnce(&mut Ui)> UiOnceContent for Option<F> {
+    fn call_once(&mut self, ui: &mut Ui) {
+        if let Some(cb) = self.take() {
+            cb(ui);
+        }
+    }
+}
+
 pub struct Ui<'a> {
     pub width: f32,
     pub height: f32,
@@ -1551,10 +1564,16 @@ impl<'a> Ui<'a> {
         self.safe_area_insets
     }
 
+    #[inline(always)]
     pub fn overlay<F>(&mut self, f: F)
     where
         F: FnOnce(&mut Ui),
     {
+        let mut f = Some(f);
+        self.overlay_dyn(&mut f);
+    }
+
+    pub(crate) fn overlay_dyn(&mut self, f: &mut dyn UiOnceContent) {
         let already_swapped = self.skip_clip_stack.last().cloned().unwrap_or(false);
         let saved_offset_x = self.offset_x;
         let saved_offset_y = self.offset_y;
@@ -1581,7 +1600,7 @@ impl<'a> Ui<'a> {
             self.current_z_index = 30.0;
         }
 
-        f(self);
+        f.call_once(self);
 
         self.current_z_index = prev_z;
         self.current_viewport = prev_viewport;
@@ -1714,6 +1733,12 @@ impl<'a> Ui<'a> {
     pub fn hide_soft_keyboard(&mut self) {
         self.window_actions
             .push(zenthra_platform::app::WindowAction::SetImeAllowed(false));
+    }
+
+    /// Updates the OS IME candidate/anchor rectangle in logical window coordinates.
+    pub fn set_ime_cursor_area(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.window_actions
+            .push(zenthra_platform::app::WindowAction::SetImeCursorArea { x, y, w, h });
     }
 
     pub fn get_max_bounds(&self) -> (f32, f32) {
@@ -2132,10 +2157,16 @@ impl<'a> Ui<'a> {
         crate::containers::panel::PanelBuilder::new(self)
     }
 
+    #[inline(always)]
     pub fn card_header<F>(&mut self, title: &str, subtitle: &str, actions: F)
     where
         F: FnOnce(&mut Ui),
     {
+        let mut actions = Some(actions);
+        self.card_header_dyn(title, subtitle, &mut actions);
+    }
+
+    fn card_header_dyn(&mut self, title: &str, subtitle: &str, actions: &mut dyn UiOnceContent) {
         self.container()
             .fill_x()
             .row()
@@ -2164,18 +2195,24 @@ impl<'a> Ui<'a> {
                 ui.container()
                     .row()
                     .valign(zenthra_core::Align::Center)
-                    .show(actions);
+                    .show_dyn(actions);
             });
 
         self.card_divider();
     }
 
+    #[inline(always)]
     pub fn card_footer<F>(&mut self, f: F)
     where
         F: FnOnce(&mut Ui),
     {
+        let mut f = Some(f);
+        self.card_footer_dyn(&mut f);
+    }
+
+    fn card_footer_dyn(&mut self, f: &mut dyn UiOnceContent) {
         self.card_divider();
-        self.container().fill_x().row().show(f);
+        self.container().fill_x().row().show_dyn(f);
     }
 
     pub fn card_divider(&mut self) {
