@@ -1,8 +1,22 @@
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use winit::window::Window;
 
 static NEXT_GPU_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+type GpuErrorReporter = Arc<dyn Fn(&str, &str) + Send + Sync>;
+type GpuInfoReporter = Arc<dyn Fn(&str) + Send + Sync>;
+
+static GPU_ERROR_REPORTER: OnceLock<GpuErrorReporter> = OnceLock::new();
+static GPU_INFO_REPORTER: OnceLock<GpuInfoReporter> = OnceLock::new();
+
+pub fn set_gpu_error_reporter(reporter: GpuErrorReporter) {
+    let _ = GPU_ERROR_REPORTER.set(reporter);
+}
+
+pub fn set_gpu_info_reporter(reporter: GpuInfoReporter) {
+    let _ = GPU_INFO_REPORTER.set(reporter);
+}
 
 fn detect_android_api_and_low_ram() -> (i32, bool) {
     #[cfg(target_os = "android")]
@@ -166,14 +180,38 @@ impl GpuContext {
         }
         let (surface, adapter, device, queue) = picked.expect("Failed to initialize any wgpu GPU backend");
         device.on_uncaptured_error(Arc::new(|err| {
-            log::error!("[Zenthra GPU] Uncaptured wgpu error: {err}");
+            let msg = format!("{err}");
+            log::error!("[Zenthra GPU] Uncaptured wgpu error: {msg}");
+            if let Some(cb) = GPU_ERROR_REPORTER.get() {
+                cb("GpuUncapturedError", &msg);
+            }
         }));
+        device.set_device_lost_callback(|reason, msg| {
+            let detail = format!("reason={reason:?}, message={msg}");
+            log::error!("[Zenthra GPU] Device lost: {detail}");
+            if let Some(cb) = GPU_ERROR_REPORTER.get() {
+                cb("GpuDeviceLost", &detail);
+            }
+        });
 
         let info = adapter.get_info();
         let dev_limits = device.limits();
         let is_gl_or_downlevel = matches!(info.backend, wgpu::Backend::Gl)
             || dev_limits.max_texture_dimension_2d <= 4096;
         let max_texture_dimension_2d = dev_limits.max_texture_dimension_2d;
+        if let Some(cb) = GPU_INFO_REPORTER.get() {
+            let summary = format!(
+                "backend={:?}, adapter={}, type={:?}, driver={} ({}), max_tex={}, gl_downlevel={}",
+                info.backend,
+                info.name,
+                info.device_type,
+                info.driver,
+                info.driver_info,
+                max_texture_dimension_2d,
+                is_gl_or_downlevel,
+            );
+            cb(&summary);
+        }
 
         let surface_caps = surface.get_capabilities(&adapter);
         let surface_format = surface_caps
