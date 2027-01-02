@@ -128,7 +128,7 @@ impl TextPipeline {
         queue.write_buffer(
             &self.uniform_buffer,
             0,
-            bytemuck::cast_slice(&[width, height]),
+            bytemuck::cast_slice(&[width, height, 0.0_f32, 0.0_f32]),
         );
     }
 

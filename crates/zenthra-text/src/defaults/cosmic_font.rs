@@ -10,10 +10,28 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 static FONT_DB_EPOCH: AtomicU64 = AtomicU64::new(1);
+static FONTS_UPDATED_WAKER: std::sync::OnceLock<
+    Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+> = std::sync::OnceLock::new();
+
+/// Registers an optional callback invoked when background system font loading completes.
+pub fn register_fonts_updated_waker(waker: Arc<dyn Fn() + Send + Sync>) {
+    let mtx = FONTS_UPDATED_WAKER.get_or_init(|| Mutex::new(None));
+    if let Ok(mut g) = mtx.lock() {
+        *g = Some(waker);
+    }
+}
 
 /// Marks cached text shaping results as stale after external font database updates.
 pub fn invalidate_shape_cache() {
     FONT_DB_EPOCH.fetch_add(1, Ordering::Relaxed);
+    if let Some(mtx) = FONTS_UPDATED_WAKER.get() {
+        if let Ok(g) = mtx.lock() {
+            if let Some(waker) = g.as_ref() {
+                waker();
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -306,12 +324,17 @@ impl CosmicFontProvider {
 
         #[cfg(target_os = "android")]
         {
-            let _ = db.load_font_file("/system/fonts/Roboto-Regular.ttf");
-            let _ = db.load_font_file("/system/fonts/NotoColorEmoji.ttf");
-            let _ = db.load_font_file("/system/fonts/NotoColorEmojiCompat.ttf");
-            let _ = db.load_fonts_dir("/system/fonts");
-            let _ = db.load_fonts_dir("/product/fonts");
-            let _ = db.load_fonts_dir("/system_ext/fonts");
+            // Fast Frame-0 boot: load only primary UI Latin weights synchronously (<10ms)
+            // so `android_main` never stalls or ANRs scanning 300+ system/CJK font files.
+            for fast_font in [
+                "/system/fonts/Roboto-Regular.ttf",
+                "/system/fonts/Roboto-Medium.ttf",
+                "/system/fonts/Roboto-Bold.ttf",
+                "/system/fonts/RobotoStatic-Regular.ttf",
+                "/system/fonts/DroidSans.ttf",
+            ] {
+                let _ = db.load_font_file(fast_font);
+            }
         }
         let _ = db.load_font_data(include_bytes!("../../assets/fonts/Moderniz.otf").to_vec());
 
@@ -320,6 +343,75 @@ impl CosmicFontProvider {
             db,
             ZenthraFallback,
         )));
+
+        #[cfg(target_os = "android")]
+        {
+            let fs_bg = Arc::clone(&font_system);
+            let _ = std::thread::Builder::new()
+                .name("zenthra-sys-fonts".to_string())
+                .spawn(move || {
+                    let mut paths = Vec::new();
+                    for emoji in [
+                        "/system/fonts/NotoColorEmoji.ttf",
+                        "/system/fonts/NotoColorEmojiCompat.ttf",
+                    ] {
+                        let p = std::path::PathBuf::from(emoji);
+                        if p.is_file() {
+                            paths.push(p);
+                        }
+                    }
+                    for dir in ["/system/fonts", "/product/fonts", "/system_ext/fonts"] {
+                        if let Ok(entries) = std::fs::read_dir(dir) {
+                            for entry in entries.flatten() {
+                                let p = entry.path();
+                                let ext_ok = p
+                                    .extension()
+                                    .and_then(|e| e.to_str())
+                                    .is_some_and(|e| {
+                                        e.eq_ignore_ascii_case("ttf")
+                                            || e.eq_ignore_ascii_case("otf")
+                                            || e.eq_ignore_ascii_case("ttc")
+                                    });
+                                if !ext_ok {
+                                    continue;
+                                }
+                                let fname =
+                                    p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                                if matches!(
+                                    fname,
+                                    "Roboto-Regular.ttf"
+                                        | "Roboto-Medium.ttf"
+                                        | "Roboto-Bold.ttf"
+                                        | "RobotoStatic-Regular.ttf"
+                                        | "DroidSans.ttf"
+                                        | "NotoColorEmoji.ttf"
+                                        | "NotoColorEmojiCompat.ttf"
+                                ) {
+                                    continue;
+                                }
+                                paths.push(p);
+                            }
+                        }
+                    }
+                    // Read & mmap in small batches so UI text shaping locks are never starved.
+                    let mut loaded_any = false;
+                    for chunk in paths.chunks(16) {
+                        if let Ok(mut guard) = fs_bg.lock() {
+                            let db_mut = guard.db_mut();
+                            for p in chunk {
+                                if db_mut.load_font_file(p).is_ok() {
+                                    loaded_any = true;
+                                }
+                            }
+                        }
+                        std::thread::yield_now();
+                    }
+                    if loaded_any {
+                        invalidate_shape_cache();
+                    }
+                });
+        }
+
         let buffer = Buffer::new(&mut font_system.lock().unwrap(), Metrics::new(16.0, 20.0));
         Self {
             font_system,

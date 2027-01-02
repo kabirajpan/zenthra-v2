@@ -264,6 +264,19 @@ static SYSTEM_CLIPBOARD_SET: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock
 static WINDOW_REDRAW_WAKER: std::sync::OnceLock<
     std::sync::Mutex<Option<std::sync::Arc<dyn Fn() + Send + Sync>>>,
 > = std::sync::OnceLock::new();
+static TRANSIENT_TEXTURE_PRUNE_REQUESTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Request `zenthra` to evict unused transient `Rgba` / `StreamRgba` / `Thumbnail` GPU textures
+/// on the next frame (used when closing a project or closing the media picker to free VRAM).
+pub fn request_transient_texture_prune() {
+    TRANSIENT_TEXTURE_PRUNE_REQUESTED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Consumes and returns `true` if a transient GPU texture prune was requested.
+pub fn take_transient_texture_prune() -> bool {
+    TRANSIENT_TEXTURE_PRUNE_REQUESTED.swap(false, std::sync::atomic::Ordering::AcqRel)
+}
 
 /// Register a thread-safe callback that wakes the window event loop for a redraw.
 pub fn register_window_redraw_waker(waker: std::sync::Arc<dyn Fn() + Send + Sync>) {

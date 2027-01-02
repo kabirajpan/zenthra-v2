@@ -22,8 +22,13 @@ var t_diffuse: texture_2d<f32>;
 @group(0) @binding(1)
 var s_diffuse: sampler;
 
+struct ScreenUniforms {
+    screen_size: vec2<f32>,
+    _padding: vec2<f32>,
+};
+
 @group(1) @binding(0)
-var<uniform> screen_size: vec2<f32>;
+var<uniform> uniforms: ScreenUniforms;
 
 @vertex
 fn vs_main(
@@ -42,8 +47,8 @@ fn vs_main(
     let p = pos_quad[vertex_index];
     let world_pos = instance.pos + p * instance.size;
     
-    let clip_x = (world_pos.x / screen_size.x) * 2.0 - 1.0;
-    let clip_y = 1.0 - (world_pos.y / screen_size.y) * 2.0;
+    let clip_x = (world_pos.x / uniforms.screen_size.x) * 2.0 - 1.0;
+    let clip_y = 1.0 - (world_pos.y / uniforms.screen_size.y) * 2.0;
     
     out.clip_position = vec4<f32>(clip_x, clip_y, 0.0, 1.0);
     out.uv = instance.uv_pos + p * instance.uv_size;

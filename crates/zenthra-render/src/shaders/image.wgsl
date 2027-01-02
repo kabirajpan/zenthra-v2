@@ -28,22 +28,18 @@ struct ImageInstance {
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
-    @location(0)  local_pos:     vec2<f32>,
-    @location(1)  half_size:     vec2<f32>,
-    @location(2)  radius:        vec4<f32>,
-    @location(3)  border_width:  f32,
-    @location(4)  border_color:  vec4<f32>,
-    @location(5)  shadow_color:  vec4<f32>,
-    @location(6)  shadow_offset: vec2<f32>,
-    @location(7)  shadow_blur:   f32,
-    @location(8)  clip_rect:     vec4<f32>,
-    @location(9)  grayscale:     f32,
-    @location(10) brightness:    f32,
-    @location(11) opacity:       f32,
-    @location(12) uv_rect:       vec4<f32>,
-    @location(13) uv:            vec2<f32>,
-    @location(14) bg_color:      vec4<f32>,
-    @location(15) world_pos:     vec2<f32>,
+    // Packed into 10 inter-stage vec4 locations (0..=9) so low-end GLES GPUs
+    // such as PowerVR Rogue GE8322 (max_inter_stage_shader_variables = 14) compile cleanly.
+    @location(0) local_and_half: vec4<f32>, // (local_pos.xy, half_size.xy)
+    @location(1) radius:         vec4<f32>,
+    @location(2) border_color:   vec4<f32>,
+    @location(3) shadow_color:   vec4<f32>,
+    @location(4) shadow_params:  vec4<f32>, // (shadow_offset.xy, shadow_blur, border_width)
+    @location(5) clip_rect:      vec4<f32>,
+    @location(6) filters:        vec4<f32>, // (grayscale, brightness, opacity, 0.0)
+    @location(7) uv_rect:        vec4<f32>,
+    @location(8) uv_and_world:   vec4<f32>, // (uv.xy, world_pos.xy)
+    @location(9) bg_color:       vec4<f32>,
 }
 
 @vertex
@@ -107,38 +103,35 @@ fn vs_main(
     let clip_y = 1.0 - (pixel_pos.y / uniforms.screen_size.y) * 2.0;
 
     out.clip_position = vec4<f32>(clip_x, clip_y, 0.0, 1.0);
-    out.half_size     = instance.size * 0.5;
+    let half_size = instance.size * 0.5;
     
     // local_pos for SDF needs to be the UN-ROTATED, UN-EXPANDED position relative to image center
     // But we need to handle the scale/perspective too. 
     // For now, we'll use the corner-based mapping which is more robust for SDFs with rotation.
-    out.local_pos     = (corner - 0.5) * quad_size; 
+    let local_pos = (corner - 0.5) * quad_size; 
 
-    out.radius        = instance.radius;
-    out.border_width  = instance.border_width;
-    out.border_color  = instance.border_color;
-    out.shadow_color  = instance.shadow_color;
-    out.shadow_offset = instance.shadow_offset;
-    out.shadow_blur   = instance.shadow_blur;
-    out.clip_rect     = instance.clip_rect;
-    out.grayscale     = instance.grayscale;
-    out.brightness    = instance.brightness;
-    out.opacity       = instance.opacity;
-    out.bg_color      = instance.bg_color;
-    out.uv_rect       = instance.uv_rect;
+    out.local_and_half = vec4<f32>(local_pos, half_size);
+    out.radius         = instance.radius;
+    out.border_color   = instance.border_color;
+    out.shadow_color   = instance.shadow_color;
+    out.shadow_params  = vec4<f32>(instance.shadow_offset, instance.shadow_blur, instance.border_width);
+    out.clip_rect      = instance.clip_rect;
+    out.filters        = vec4<f32>(instance.grayscale, instance.brightness, instance.opacity, 0.0);
+    out.bg_color       = instance.bg_color;
+    out.uv_rect        = instance.uv_rect;
 
     // 5. UV Mapping with Flipping
     // We only map UVs for the actual image rect, excluding expansion
-    let img_norm = (out.local_pos / instance.size) + 0.5;
+    let img_norm = (local_pos / instance.size) + 0.5;
     
     // Apply Flip
     let flipped_norm = (img_norm - 0.5) * instance.flip + 0.5;
     
-    out.uv = vec2<f32>(
+    let uv = vec2<f32>(
         instance.uv_rect.x + flipped_norm.x * instance.uv_rect.z,
         instance.uv_rect.y + flipped_norm.y * instance.uv_rect.w
     );
-    out.world_pos = pixel_pos;
+    out.uv_and_world = vec4<f32>(uv, pixel_pos);
 
     return out;
 }
@@ -165,11 +158,22 @@ fn sample_alpha(uv: vec2<f32>, uv_rect: vec4<f32>) -> f32 {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    let local_pos = in.local_and_half.xy;
+    let half_size = in.local_and_half.zw;
+    let shadow_offset = in.shadow_params.xy;
+    let shadow_blur = in.shadow_params.z;
+    let border_width = in.shadow_params.w;
+    let grayscale = in.filters.x;
+    let brightness = in.filters.y;
+    let opacity = in.filters.z;
+    let uv = in.uv_and_world.xy;
+    let world_pos = in.uv_and_world.zw;
+
     // 0. Clip
-    if in.world_pos.x < in.clip_rect.x ||
-       in.world_pos.x > (in.clip_rect.x + in.clip_rect.z) ||
-       in.world_pos.y < in.clip_rect.y ||
-       in.world_pos.y > (in.clip_rect.y + in.clip_rect.w) {
+    if world_pos.x < in.clip_rect.x ||
+       world_pos.x > (in.clip_rect.x + in.clip_rect.z) ||
+       world_pos.y < in.clip_rect.y ||
+       world_pos.y > (in.clip_rect.y + in.clip_rect.w) {
         discard;
     }
 
@@ -177,16 +181,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // 1. Shadow
     var shadow_alpha = 0.0;
-    if in.shadow_blur > 0.1 && in.shadow_color.a > 0.0 {
-        let img_size = in.half_size * 2.0;
+    if shadow_blur > 0.1 && in.shadow_color.a > 0.0 {
+        let img_size = half_size * 2.0;
         let uv_scale = in.uv_rect.zw / img_size;
-        let uv_offset = in.shadow_offset * uv_scale;
+        let uv_offset = shadow_offset * uv_scale;
         
-        let sigma = in.shadow_blur * 0.5;
+        let sigma = shadow_blur * 0.5;
         let dx = sigma * uv_scale.x;
         let dy = sigma * uv_scale.y;
         
-        let center_uv = in.uv - uv_offset;
+        let center_uv = uv - uv_offset;
         
         let t00 = sample_alpha(center_uv, in.uv_rect);
         
@@ -209,10 +213,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     );
 
     // 2. Rect SDF + AA (crisp full opacity inside unbordered sharp rects -> zero edge checkerboard bleed)
-    let d          = sdf_rounded_box(in.local_pos, in.half_size, r);
+    let d          = sdf_rounded_box(local_pos, half_size, r);
     let aa_width   = max(fwidth(d), 0.0001);
     let max_radius = max(max(r.x, r.y), max(r.z, r.w));
-    let is_sharp_rect = max_radius <= 0.01 && in.border_width <= 0.01;
+    let is_sharp_rect = max_radius <= 0.01 && border_width <= 0.01;
     let rect_alpha = select(
         1.0 - smoothstep(-aa_width, aa_width, d),
         1.0 - smoothstep(0.0, aa_width, d),
@@ -223,11 +227,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var tex_color = vec4<f32>(0.0);
     
     // Only sample if UVs are within the valid 0..1 range, clamped cleanly to uv_rect
-    let is_inside_image = abs(in.local_pos.x) <= in.half_size.x + 0.001 && abs(in.local_pos.y) <= in.half_size.y + 0.001;
+    let is_inside_image = abs(local_pos.x) <= half_size.x + 0.001 && abs(local_pos.y) <= half_size.y + 0.001;
     let uv_min = in.uv_rect.xy;
     let uv_max = in.uv_rect.xy + in.uv_rect.zw;
-    let clamped_uv = clamp(in.uv, uv_min, uv_max);
-    if is_inside_image && in.uv.x >= -0.001 && in.uv.x <= 1.001 && in.uv.y >= -0.001 && in.uv.y <= 1.001 {
+    let clamped_uv = clamp(uv, uv_min, uv_max);
+    if is_inside_image && uv.x >= -0.001 && uv.x <= 1.001 && uv.y >= -0.001 && uv.y <= 1.001 {
         tex_color = textureSample(t_diffuse, s_diffuse, clamp(clamped_uv, vec2<f32>(0.0), vec2<f32>(1.0)));
     }
     
@@ -238,9 +242,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let premul_border = vec4<f32>(in.border_color.rgb * in.border_color.a, in.border_color.a);
 
     var rect_body = premul_fill;
-    if in.border_width > 0.1 {
+    if border_width > 0.1 {
         // Border exists from d = -border_width to d = 0
-        let border_factor = smoothstep(-in.border_width - aa_width, -in.border_width + aa_width, d);
+        let border_factor = smoothstep(-border_width - aa_width, -border_width + aa_width, d);
         rect_body = mix(premul_fill, premul_border, border_factor);
     }
     let premul_rect = rect_body * rect_alpha;
@@ -252,8 +256,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // 4. Filters
     let gray    = dot(final_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-    final_color = vec4<f32>(mix(final_color.rgb, vec3<f32>(gray), in.grayscale), final_color.a);
-    final_color = vec4<f32>(final_color.rgb * in.brightness * in.opacity, final_color.a * in.opacity);
+    final_color = vec4<f32>(mix(final_color.rgb, vec3<f32>(gray), grayscale), final_color.a);
+    final_color = vec4<f32>(final_color.rgb * brightness * opacity, final_color.a * opacity);
 
     if final_color.a <= 0.001 { discard; }
 

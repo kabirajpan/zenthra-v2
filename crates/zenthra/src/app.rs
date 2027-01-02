@@ -222,6 +222,7 @@ impl App {
             std::collections::HashSet::new();
         let active_tex_loads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let (tx, rx) = std::sync::mpsc::channel::<(
+            u64,
             zenthra_core::ImageSource,
             Result<(wgpu::BindGroup, u32, u32), String>,
         )>();
@@ -325,8 +326,11 @@ impl App {
 
             let mut needs_redraw = false;
 
-            // Process async loaded textures
-            while let Ok((source, result)) = rx.try_recv() {
+            // Process async loaded textures (discard stale BindGroups from a destroyed wgpu::Device after resume)
+            while let Ok((tex_gpu_gen, source, result)) = rx.try_recv() {
+                if tex_gpu_gen != cur_gpu_gen {
+                    continue;
+                }
                 loading_textures.remove(&source);
                 match result {
                     Ok((bg, w, h)) => {
@@ -628,6 +632,33 @@ impl App {
                 };
                 prev_blocking_surfaces = next_blockers;
                 prev_paint_spans = next_spans;
+
+                if zenthra_widgets::ui::take_transient_texture_prune() {
+                    let mut live_sources: std::collections::HashSet<zenthra_core::ImageSource> =
+                        std::collections::HashSet::new();
+                    let mut live_stream_slots: std::collections::HashSet<u64> =
+                        std::collections::HashSet::new();
+                    for cmd in draws.iter().chain(overlays.iter()) {
+                        if let DrawCommand::Image(id_cmd) = cmd {
+                            if let zenthra_core::ImageSource::StreamRgba { slot_id, .. } =
+                                &id_cmd.source
+                            {
+                                live_stream_slots.insert(*slot_id);
+                            } else {
+                                live_sources.insert(id_cmd.source.clone());
+                            }
+                        }
+                    }
+                    let keep_source = |src: &zenthra_core::ImageSource| -> bool {
+                        matches!(src, zenthra_core::ImageSource::Bytes(_))
+                            || live_sources.contains(src)
+                    };
+                    texture_cache.retain(|k, _| keep_source(k));
+                    image_sizes.retain(|k, _| keep_source(k));
+                    texture_lru.retain(|k| texture_cache.contains_key(k));
+                    stream_textures.retain(|slot, _| live_stream_slots.contains(slot));
+                    failed_textures.clear();
+                }
 
                 // Immediately load available local textures synchronously so continuous video/animation frames never drop
                 for cmd in draws.iter().chain(overlays.iter()) {
@@ -1100,6 +1131,7 @@ impl App {
                                         let source2 = id_cmd.source.clone();
                                         let winit2 = frame.window.winit_window.clone();
                                         let loads_counter = std::sync::Arc::clone(&active_tex_loads);
+                                        let spawn_gpu_gen = cur_gpu_gen;
                                         std::thread::spawn(move || {
                                             let result = match &source2 {
                                                 zenthra_core::ImageSource::Path(p) => {
@@ -1123,7 +1155,7 @@ impl App {
                                                 }
                                             };
                                             loads_counter.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-                                            let _ = tx2.send((source2, result));
+                                            let _ = tx2.send((spawn_gpu_gen, source2, result));
                                             winit2.request_redraw();
                                         });
                                     } else if !texture_cache.contains_key(&id_cmd.source)
@@ -1551,6 +1583,7 @@ impl App {
 
                 queue.submit(std::iter::once(encoder.finish()));
                 surface_texture.present();
+                zenthra_render::gpu::mark_first_frame_presented();
             }
 
             // Swap layout caches for next frame
@@ -1583,9 +1616,15 @@ impl App {
     pub fn run_with_event_loop(self, event_loop: winit::event_loop::EventLoop<()>) {
         let proxy = event_loop.create_proxy();
         let proxy_wake = event_loop.create_proxy();
+        let proxy_fonts = event_loop.create_proxy();
         zenthra_widgets::ui::register_window_redraw_waker(std::sync::Arc::new(move || {
             let _ = proxy_wake.send_event(());
         }));
+        zenthra_text::defaults::cosmic_font::register_fonts_updated_waker(std::sync::Arc::new(
+            move || {
+                let _ = proxy_fonts.send_event(());
+            },
+        ));
         zenthra_state::on_state_change(move || {
             let _ = proxy.send_event(());
         });
